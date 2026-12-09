@@ -1,0 +1,10 @@
+{
+    "name":  "Claude File",
+    "version":  "1.0",
+    "notes":  [
+                  "First release."
+              ],
+    "download":  "https://raw.githubusercontent.com/DemianSu/Claude-file/main/dist/ClaudeFile.exe",
+    "size":  10856448,
+    "sha256":  "debc00ef1bbafa3c41f46bcf7c5b9cf6fdef36fa1cae1ecfae9abdce8279857c"
+}

@@ -35,6 +35,46 @@ static class Program
     static string Shot;
 
     static string ExePath { get { return Path.Combine(Dir, "Claude File.exe"); } }
+    const string VersionUrl = "https://raw.githubusercontent.com/DemianSu/Claude-file/main/version.json";
+    static string Version = ""; // the version being installed, e.g. "1.0"
+
+    // "1.0.0" -> "1.0"
+    static string ShortVersion(string v)
+    {
+        if (string.IsNullOrEmpty(v)) return "";
+        v = v.Trim();
+        return v.EndsWith(".0") && v.IndexOf('.') != v.LastIndexOf('.') ? v.Substring(0, v.Length - 2) : v;
+    }
+
+    static void ShowVersion(Window w)
+    {
+        if (Version == "") return;
+        w.Dispatcher.Invoke(new Action(delegate { ((TextBlock)w.FindName("Ver")).Text = "Version " + Version; }));
+    }
+
+    // Before installing: ask GitHub which version is current, just to show it under the name.
+    static void LookUpVersion(Window w)
+    {
+        try
+        {
+            if (File.Exists(Source)) Version = ShortVersion(FileVersionInfo.GetVersionInfo(Source).ProductVersion);
+            else
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(VersionUrl);
+                req.UserAgent = "ClaudeFileSetup/1.0";
+                req.Timeout = 6000;
+                using (WebResponse resp = req.GetResponse())
+                using (StreamReader r = new StreamReader(resp.GetResponseStream()))
+                {
+                    System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(r.ReadToEnd(), "\"version\"\\s*:\\s*\"([0-9.]+)\"");
+                    if (m.Success) Version = ShortVersion(m.Groups[1].Value);
+                }
+            }
+            ShowVersion(w);
+        }
+        catch { }
+    }
 
     // ------------------------------------------------------------ look
     static string Themed(string xaml)
@@ -101,6 +141,7 @@ static class Program
           </Canvas>
         </Border>
         <TextBlock Text='Claude File' FontSize='26' FontWeight='SemiBold' Foreground='{fg}' HorizontalAlignment='Center' Margin='0,16,0,0'/>
+        <TextBlock x:Name='Ver' Text=' ' FontSize='13' Foreground='{sub}' HorizontalAlignment='Center' Margin='0,2,0,0'/>
         <Grid Height='8' Margin='0,24,0,0'>
           <Border x:Name='Track' CornerRadius='4' Background='{track}'/>
           <Border x:Name='Fill' CornerRadius='4' Background='{accent}' HorizontalAlignment='Left' Width='0'/>
@@ -127,7 +168,7 @@ static class Program
           </Grid>
           <TextBlock Text='App installed' FontSize='20' FontWeight='SemiBold' Foreground='{fg}' VerticalAlignment='Center'/>
         </StackPanel>
-        <TextBlock Text='Thanks for installing Claude File.' FontSize='14' Foreground='{sub}' Margin='0,16,0,0' TextWrapping='Wrap'/>
+        <TextBlock x:Name='Thanks' Text='Thanks for installing Claude File.' FontSize='14' Foreground='{sub}' Margin='0,16,0,0' TextWrapping='Wrap'/>
         <CheckBox x:Name='RunBox' IsChecked='True' Margin='0,18,0,0'>Run Claude File</CheckBox>
       </StackPanel>
       <Border Grid.Row='1' Background='{foot}' BorderBrush='{line}' BorderThickness='0,1,0,0' CornerRadius='0,0,8,8' Padding='24,16'>
@@ -229,11 +270,15 @@ static class Program
             using (FileStream f = File.OpenRead(tmp)) { f.Read(head, 0, 2); size = f.Length; }
             if (head[0] != 0x4D || head[1] != 0x5A || size < 1048576)
                 throw new Exception("The download doesn't look like the Claude File program.");
+            // the program itself says which version it is - that is what gets recorded
+            try { string v = ShortVersion(FileVersionInfo.GetVersionInfo(tmp).ProductVersion); if (v != "") Version = v; } catch { }
+            ShowVersion(w);
+            string named = Version == "" ? "Claude File" : "Claude File " + Version;
 
             Step(w, 0.89, "Creating folder " + Dir + "...");
             Directory.CreateDirectory(Dir);
 
-            Step(w, 0.92, "Copying Claude File.exe...");
+            Step(w, 0.92, "Installing " + named + "...");
             for (int attempt = 0; ; attempt++)
             {
                 try { File.Copy(tmp, ExePath, true); break; }
@@ -255,6 +300,10 @@ static class Program
                     Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Claude File.lnk"), ExePath);
                 }
             }
+
+            Step(w, 0.98, "Writing the version manifest (" + (Version == "" ? "unknown version" : "version " + Version) + ")...");
+            File.WriteAllText(Path.Combine(Dir, "manifest.json"),
+                "{\n  \"name\": \"Claude File\",\n  \"version\": \"" + Version + "\",\n  \"installedAt\": \"" + DateTime.Now.ToString("s") + "\",\n  \"installedBy\": \"ClaudeFileSetup\"\n}\n");
 
             Step(w, 0.99, "Saving install details...");
             string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClaudeFile");
@@ -338,6 +387,7 @@ static class Program
         if (Shot != null)
         {
             Window s = OffScreen(Build(SetupBody, "Claude File Setup"));
+            ((TextBlock)s.FindName("Ver")).Text = "Version 1.0";
             Snap(s, Shot + "-1-start.png");
             ((FrameworkElement)s.FindName("DeskBox")).Visibility = Visibility.Collapsed;
             ((FrameworkElement)s.FindName("Buttons")).Visibility = Visibility.Collapsed;
@@ -355,12 +405,14 @@ static class Program
         Window setup = Build(SetupBody, "Claude File Setup");
         ((Button)setup.FindName("InstallBtn")).Click += delegate { Begin(setup); };
         ((Button)setup.FindName("CancelBtn")).Click += delegate { setup.Close(); };
+        setup.Loaded += delegate { Thread t = new Thread(delegate () { LookUpVersion(setup); }); t.IsBackground = true; t.Start(); };
         if (Auto) setup.Loaded += delegate { Begin(setup); };
         bool installed = setup.ShowDialog() == true;
         if (!installed) return 1;
         if (Auto) return 0;
 
         Window done = Build(DoneBody, "Claude File");
+        if (Version != "") ((TextBlock)done.FindName("Thanks")).Text = "Thanks for installing Claude File " + Version + ".";
         bool run = false;
         ((Button)done.FindName("OkBtn")).Click += delegate { run = ((CheckBox)done.FindName("RunBox")).IsChecked == true; done.Close(); };
         done.ShowDialog();

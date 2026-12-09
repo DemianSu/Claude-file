@@ -45,6 +45,7 @@ const DEFAULTS = {
   linux: false,
   showSystem: false,
   tutorialDone: false,
+  autoUpdate: true,
   zebra: false,
   animations: true,
   fontSize: 13,
@@ -94,7 +95,7 @@ const TEXTY = new Set((KINDS.code + ' txt md log csv').split(' '));
 const KIND_LABEL = { image: 'image', video: 'video', audio: 'audio', archive: 'archive' };
 
 let S = structuredClone(DEFAULTS);
-const state = { deep: false, deepInfo: null, tabs: [], active: 0, clip: null, home: null, mods: [], modRun: {}, modErr: {}, reqSeq: 1, tabSeq: 1 };
+const state = { app: null, deep: false, deepInfo: null, tabs: [], active: 0, clip: null, home: null, mods: [], modRun: {}, modErr: {}, reqSeq: 1, tabSeq: 1 };
 
 // ------------------------------------------------------------------ utils
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -340,6 +341,96 @@ function playIntro() {
 // Deep system access: the warning stays until its small X is clicked.
 if (!introEl.hidden && !introEl.classList.contains('deepintro')) introTimers = [setTimeout(endIntro, 2150)];
 introEl.addEventListener('mousedown', (ev) => { if (!deepIntroShowing() || ev.target.closest('#deepIntroX')) endIntro(); });
+
+// ------------------------------------------------------------------ version & updates
+// The newest version is announced in version.json in the GitHub repository.
+const UPDATE_URL = 'https://raw.githubusercontent.com/DemianSu/Claude-file/main/version.json';
+const vparts = (v) => String(v).split('.').map((n) => parseInt(n, 10) || 0);
+function isNewer(a, b) {
+  const x = vparts(a), y = vparts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+  return false;
+}
+async function checkForUpdate(manual = false, url = UPDATE_URL) {
+  if (state.deep) { if (manual) toast('Updates are paused during deep system access.'); return; }
+  try {
+    if (!state.app) state.app = await within(invoke('app_info'), 4000);
+    const r = await within(fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' }), 9000);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const m = await r.json();
+    if (m && m.version && isNewer(m.version, state.app.version)) showUpdate(m);
+    else if (manual) toast(`You have the newest version (${state.app.version}).`);
+  } catch (e) {
+    if (manual) toast("Couldn't check for updates. Check your internet connection and try again.", { err: true });
+  }
+}
+/** The update pop-up sits above everything else in the window. */
+function showUpdate(m) {
+  if ($('#update')) return;
+  if (!introEl.hidden || tour.on) { setTimeout(() => showUpdate(m), 400); return; } // wait for the opening animation / tutorial
+  const notes = Array.isArray(m.notes) ? m.notes.slice(0, 6) : [];
+  const el = document.createElement('div');
+  el.id = 'update';
+  el.innerHTML = `<div class="up-card">
+    <svg class="up-logo" viewBox="0 0 24 24"><use href="#i-folder"/></svg>
+    <div class="up-tag">Update available</div>
+    <h3>Claude File ${esc(m.version)}</h3>
+    <p>You have version ${esc(state.app.version)}. The update keeps all your settings, icons and mods.</p>
+    ${notes.length ? `<ul>${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    <div class="up-bar"><i></i></div>
+    <div class="up-status"></div>
+    <div class="up-acts"><button class="btn" data-up="later">Later</button><button class="btn primary" data-up="now">Update now</button></div>
+  </div>`;
+  document.body.append(el);
+  const close = () => el.remove();
+  const status = (t, bad) => { const s = el.querySelector('.up-status'); s.textContent = t; s.classList.toggle('bad', !!bad); };
+  const bar = (f) => { el.querySelector('.up-bar i').style.width = Math.round(100 * f) + '%'; };
+  el.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-up]');
+    if (!b) return;
+    if (b.dataset.up === 'later') return close();
+    el.classList.add('busy');
+    try {
+      status('Connecting to GitHub…');
+      const r = await fetch(m.download, { cache: 'no-store' });
+      if (!r.ok) throw new Error('The download failed (' + r.status + ').');
+      const total = +r.headers.get('content-length') || m.size || 0;
+      const reader = r.body.getReader();
+      const chunks = [];
+      let done = 0;
+      for (;;) {
+        const { value, done: end } = await reader.read();
+        if (end) break;
+        chunks.push(value);
+        done += value.length;
+        bar(total ? 0.9 * done / total : 0.4);
+        status(`Downloading version ${m.version}…  ${(done / 1048576).toFixed(1)}${total ? ' of ' + (total / 1048576).toFixed(1) : ''} MB`);
+      }
+      const bytes = new Uint8Array(done);
+      let at = 0;
+      for (const c of chunks) { bytes.set(c, at); at += c.length; }
+      status('Checking the download…');
+      bar(0.93);
+      if (m.size && done !== m.size) throw new Error("The download is incomplete. Nothing was changed.");
+      if (m.sha256 && window.crypto && crypto.subtle) {
+        const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((x) => x.toString(16).padStart(2, '0')).join('');
+        if (hash !== String(m.sha256).toLowerCase()) throw new Error("The download doesn't match the published version. Nothing was changed.");
+      }
+      status('Installing…');
+      bar(0.97);
+      await invoke('save_settings', { json: JSON.stringify(S, null, 1) });
+      await invoke('apply_update', bytes, { headers: { 'cf-version': String(m.version) } });
+      status('Restarting Claude File…');
+      bar(1);
+      setTimeout(() => invoke('exit_app'), 500);
+    } catch (e) {
+      el.classList.remove('busy');
+      bar(0);
+      status('Update failed: ' + (e && e.message ? e.message : e), true);
+      el.querySelector('[data-up="now"]').textContent = 'Try again';
+    }
+  });
+}
 
 // ------------------------------------------------------------------ first-run tutorial
 const TOUR = [
@@ -1547,6 +1638,9 @@ function buildSettings() {
     <div class="row"><div class="lbl"></div><button class="btn" data-act="openMods">Open mods folder</button><button class="btn" data-act="reloadMods">Reload mods</button></div>
     <div class="row"><div class="lbl">Your own CSS tweak<small>Applied instantly as you type</small></div></div>
     <textarea id="cssIn" spellcheck="false" placeholder="/* example */&#10;.item .nm { letter-spacing: .3px; }"></textarea>
+    <h3>About &amp; updates</h3>
+    <div class="row"><div class="lbl">Claude File version ${esc(state.app ? state.app.version : '…')}<small>${esc(state.app ? state.app.folder : '')}</small></div><button class="btn" data-act="checkUpdate">Check for updates</button></div>
+    <div class="row"><div class="lbl">Look for updates when the app starts<small>Asks GitHub for the newest version number. Nothing about you or your files is sent.</small></div>${sw('data-toggle', 'autoUpdate', S.autoUpdate)}</div>
     <div class="dangerbox">
       <h3>⚠ Dangerous</h3>
       <p class="note">Off by default. Each one asks you first before it switches on.</p>
@@ -1611,6 +1705,7 @@ sBody.addEventListener('click', async (ev) => {
     case 'pickFont': showFontPicker(); break;
     case 'playIntro': playIntro(); break;
     case 'tour': startTour(); break;
+    case 'checkUpdate': openSettings(false); checkForUpdate(true); break;
     case 'pickFolder': pickIconFor((n) => { S.icons.folder = n; }); break;
     case 'clearFolder': S.icons.folder = ''; iconsChanged(); break;
     case 'addExt': {
@@ -1800,6 +1895,7 @@ let typed = '', typedAt = 0;
 document.addEventListener('keydown', (ev) => {
   const k = ev.key, ctrl = ev.ctrlKey, alt = ev.altKey, shift = ev.shiftKey;
   if (deepIntroShowing()) { ev.preventDefault(); return; } // nothing works until the warning is closed with its X
+  if ($('#update')) { if (k === 'Escape' && !$('#update').classList.contains('busy')) $('#update').remove(); ev.preventDefault(); return; }
   if (tour.on) {
     ev.preventDefault();
     if (k === 'Escape') endTour(); else if (k === 'ArrowRight' || k === 'Enter' || k === ' ') tourGo(1); else if (k === 'ArrowLeft') tourGo(-1);
@@ -1900,6 +1996,8 @@ async function init() {
   loadMods();
   loadDeep();
   maybeFirstRunTour();
+  invoke('app_info').then((a) => { state.app = a; }).catch(() => {});
+  if (S.autoUpdate && !window.__CF_DEEP__) setTimeout(() => checkForUpdate(false), 2500);
   if (warn) toast(warn, { err: true });
 }
 init().catch((e) => { document.body.insertAdjacentHTML('beforeend', `<div class="toast err" style="position:fixed;left:20px;top:20px;z-index:999">Claude File couldn't start: ${esc(e)}</div>`); });

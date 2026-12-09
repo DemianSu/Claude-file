@@ -1318,6 +1318,89 @@ async fn startup_path() -> Option<String> {
     std::env::args().nth(1).filter(|a| !a.starts_with('-'))
 }
 
+// ---------------------------------------------------------------- version, install manifest, updates
+
+/// "1.0.0" -> "1.0" (what people see).
+fn short_version(v: &str) -> String {
+    v.strip_suffix(".0").filter(|s| s.contains('.')).unwrap_or(v).to_string()
+}
+
+fn app_version() -> String {
+    short_version(env!("CARGO_PKG_VERSION"))
+}
+
+/// Every installation carries a small manifest.json next to the program that
+/// says which version it is. It is refreshed on start so it is always true.
+fn write_install_manifest(dir: &Path, version: &str) {
+    let path = dir.join("manifest.json");
+    let old: serde_json::Value = fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(serde_json::json!({}));
+    if old.get("version").and_then(|v| v.as_str()) == Some(version) {
+        return;
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut m = serde_json::json!({ "name": "Claude File", "version": version, "updatedAtUnix": stamp });
+    for keep in ["installedAt", "installedBy"] {
+        if let Some(v) = old.get(keep) {
+            m[keep] = v.clone();
+        }
+    }
+    if let Some(prev) = old.get("version") {
+        m["previousVersion"] = prev.clone();
+    }
+    let _ = fs::write(path, serde_json::to_string_pretty(&m).unwrap_or_default());
+}
+
+#[derive(Serialize)]
+struct AppInfo {
+    version: String,
+    folder: String,
+}
+
+#[tauri::command]
+async fn app_info() -> Result<AppInfo, String> {
+    let exe = std::env::current_exe().map_err(|e| nice_err(&e))?;
+    Ok(AppInfo { version: app_version(), folder: exe.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() })
+}
+
+/// Replace this program with a newer one. The window downloads and checks the
+/// new program and hands the bytes over here; this swaps the files (a running
+/// program can be renamed but not overwritten), starts the new copy and reports
+/// back so the old one can close.
+#[tauri::command]
+async fn apply_update(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("The update didn't arrive in one piece.".into());
+    };
+    let version = request.headers().get("cf-version").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let data = data.clone();
+    work(move || {
+        if data.len() < 1024 * 1024 || data[0] != 0x4D || data[1] != 0x5A {
+            return Err("The download doesn't look like the Claude File program. Nothing was changed.".into());
+        }
+        let exe = std::env::current_exe().map_err(|e| nice_err(&e))?;
+        let dir = exe.parent().ok_or("Can't find the install folder.")?.to_path_buf();
+        let fresh = dir.join("Claude File.new");
+        let old = dir.join("Claude File.old");
+        fs::write(&fresh, &data).map_err(|e| format!("Couldn't save the update: {}", nice_err(&e)))?;
+        let _ = fs::remove_file(&old);
+        if let Err(e) = fs::rename(&exe, &old) {
+            let _ = fs::remove_file(&fresh);
+            return Err(format!("Couldn't replace the program: {}", nice_err(&e)));
+        }
+        if let Err(e) = fs::rename(&fresh, &exe) {
+            let _ = fs::rename(&old, &exe); // put the old one back
+            let _ = fs::remove_file(&fresh);
+            return Err(format!("Couldn't put the new program in place: {}", nice_err(&e)));
+        }
+        if !version.is_empty() {
+            write_install_manifest(&dir, &version);
+        }
+        std::process::Command::new(&exe).arg("--updated").current_dir(&dir).spawn().map_err(|e| format!("Updated, but couldn't restart: {}", nice_err(&e)))?;
+        Ok(())
+    })
+    .await
+}
+
 // ---------------------------------------------------------------- deep system access
 // "Deep" = the app restarted as administrator (through Windows' own permission
 // prompt, which only the person at the PC can approve). It then also lists the
@@ -1573,6 +1656,24 @@ fn main() {
     if matches!(args.first().map(String::as_str), Some("--shellmenu") | Some("--shellinvoke")) {
         std::process::exit(shellmenu::run_helper(&args));
     }
+    // Keep the install manifest true, and clear what an update left behind.
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        write_install_manifest(&dir, &app_version());
+        let old = dir.join("Claude File.old");
+        if old.exists() {
+            std::thread::spawn(move || {
+                for _ in 0..10 {
+                    if fs::remove_file(&old).is_ok() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(700));
+                }
+            });
+        }
+    }
+    if args.first().map(String::as_str) == Some("--updated") {
+        std::thread::sleep(Duration::from_millis(900)); // let the old copy close first
+    }
     // Deep system access = this copy is really running as administrator.
     let deep = is_elevated();
     if deep {
@@ -1631,6 +1732,8 @@ fn main() {
             mods_dir,
             list_mods,
             list_fonts,
+            app_info,
+            apply_update,
             deep_info,
             relaunch_admin,
             leave_deep,

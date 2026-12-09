@@ -68,6 +68,16 @@ All three are off by default and ask before switching on.
   Linux system files. A red bar stays at the top with a "Leave deep access" button. It ends when
   you close the app. Script mods are paused while it is on. **This can break your PC.**
 
+## Versions and updates
+
+- This is **version 1.0**. Every installation has a `manifest.json` next to the program that says
+  which version it is (the installer writes it, and the app keeps it up to date).
+- When the app starts it asks GitHub for the newest version number (`version.json` in this
+  repository). If there is a newer one, an "Update available" window appears above everything with
+  **Update now** / **Later**. Updating downloads the new program, checks it against the published
+  size and checksum, swaps it in and restarts - your settings, icons and mods are kept.
+- You can switch the automatic check off, or check by hand, in Settings > About & updates.
+
 ## Good to know
 
 - Copy / cut / paste works inside Claude File (it does not share the clipboard with Windows Explorer).
@@ -87,4 +97,5 @@ build.cmd
 - `src-tauri\src\shellmenu.rs` - the helper that reads other apps' right-click options
 - `installer/Setup.cs` - the graphical installer (builds to `dist/ClaudeFileSetup.exe`)
 - `install.ps1` - one-line launcher that downloads and starts the installer
+- `version.json` - the newest version, written by `tools/make-manifest.ps1` during `build.cmd`
 - `dist\ClaudeFile.exe` - the built program the installer downloads

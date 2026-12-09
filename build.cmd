@@ -15,4 +15,5 @@ if not exist "%~dp0dist" mkdir "%~dp0dist"
 copy /y "%CARGO_TARGET_DIR%\release\claude-file.exe" "%~dp0Claude File.exe" >nul
 copy /y "%CARGO_TARGET_DIR%\release\claude-file.exe" "%~dp0dist\ClaudeFile.exe" >nul
 call "%~dp0installer\build-installer.cmd"
+powershell -NoProfile -File "%~dp0tools\make-manifest.ps1"
 echo Done. Start "Claude File.exe".
