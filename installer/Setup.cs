@@ -30,8 +30,12 @@ using Microsoft.Win32;
 static class Program
 {
     static string Source = "https://raw.githubusercontent.com/DemianSu/Claude-file/main/dist/ClaudeFile.exe";
+    // The full system edition is pinned to 1.3 - it never updates.
+    static string FullSource = "https://github.com/DemianSu/Claude-file/releases/download/v1.3-full-system/ClaudeFile-FullSystem.exe";
+    const string FullVersion = "1.3";
+    static string Src { get { return FullSystem ? FullSource : Source; } }
     static string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Claude File");
-    static bool NoShortcuts, Auto;
+    static bool NoShortcuts, Auto, FullSystem;
     static string Shot;
 
     static string ExePath { get { return Path.Combine(Dir, "Claude File.exe"); } }
@@ -49,7 +53,7 @@ static class Program
     static void ShowVersion(Window w)
     {
         if (Version == "") return;
-        w.Dispatcher.Invoke(new Action(delegate { ((TextBlock)w.FindName("Ver")).Text = "Version " + Version; }));
+        w.Dispatcher.Invoke(new Action(delegate { ((TextBlock)w.FindName("Ver")).Text = "Version " + Version + (FullSystem ? "  -  FULL SYSTEM edition" : ""); }));
     }
 
     // Before installing: ask GitHub which version is current, just to show it under the name.
@@ -57,7 +61,7 @@ static class Program
     {
         try
         {
-            if (File.Exists(Source)) Version = ShortVersion(FileVersionInfo.GetVersionInfo(Source).ProductVersion);
+            if (File.Exists(Src)) Version = ShortVersion(FileVersionInfo.GetVersionInfo(Src).ProductVersion);
             else
             {
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
@@ -105,6 +109,20 @@ static class Program
         <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bd' Property='Opacity' Value='0.88'/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key='Danger' TargetType='Button'>
+      <Setter Property='Foreground' Value='White'/><Setter Property='FontSize' Value='14'/><Setter Property='Height' Value='34'/><Setter Property='Width' Value='140'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
+        <Border x:Name='Bd' CornerRadius='4' Background='#E5484D'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+        <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bd' Property='Opacity' Value='0.88'/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key='Link' TargetType='Button'>
+      <Setter Property='Foreground' Value='{sub}'/><Setter Property='FontSize' Value='13'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
+        <TextBlock x:Name='Tx' Text='{TemplateBinding Content}' Padding='8,4'/>
+        <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Tx' Property='TextDecorations' Value='Underline'/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style x:Key='Plain' TargetType='Button'>
       <Setter Property='Foreground' Value='{fg}'/><Setter Property='FontSize' Value='14'/><Setter Property='Height' Value='32'/><Setter Property='Width' Value='130'/><Setter Property='Cursor' Value='Hand'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
@@ -133,24 +151,46 @@ static class Program
     const string SetupBody = @"
     <Grid>
       <StackPanel Margin='34,34,34,28'>
-        <Border Width='96' Height='96' CornerRadius='22' Background='#26221E' HorizontalAlignment='Center'>
-          <Canvas Width='96' Height='96'>
-            <Rectangle Canvas.Left='16.5' Canvas.Top='26.25' Width='37.5' Height='18.75' RadiusX='6' RadiusY='6' Fill='#B05434'/>
-            <Rectangle Canvas.Left='16.5' Canvas.Top='35.25' Width='63' Height='37.5' RadiusX='6.75' RadiusY='6.75' Fill='#D97757'/>
-            <Ellipse Canvas.Left='41.25' Canvas.Top='47.25' Width='13.5' Height='13.5' Fill='#FAF0E6'/>
-          </Canvas>
-        </Border>
+        <Grid x:Name='Logo' Width='96' Height='96' HorizontalAlignment='Center' RenderTransformOrigin='0.5,0.5'>
+          <Grid.RenderTransform><ScaleTransform x:Name='LogoScale' ScaleX='1' ScaleY='1'/></Grid.RenderTransform>
+          <Border x:Name='NormalLogo' CornerRadius='22' Background='#26221E'>
+            <Canvas Width='96' Height='96'>
+              <Rectangle Canvas.Left='16.5' Canvas.Top='26.25' Width='37.5' Height='18.75' RadiusX='6' RadiusY='6' Fill='#B05434'/>
+              <Rectangle Canvas.Left='16.5' Canvas.Top='35.25' Width='63' Height='37.5' RadiusX='6.75' RadiusY='6.75' Fill='#D97757'/>
+              <Ellipse Canvas.Left='41.25' Canvas.Top='47.25' Width='13.5' Height='13.5' Fill='#FAF0E6'/>
+            </Canvas>
+          </Border>
+          <Border x:Name='DeepLogo' CornerRadius='22' Background='#0D0D0D' Opacity='0'>
+            <Border.Effect><DropShadowEffect Color='#FFCC00' BlurRadius='22' ShadowDepth='0' Opacity='0.55'/></Border.Effect>
+            <Viewbox Margin='12'>
+              <Canvas Width='120' Height='120'>
+                <Path Data='M14,34 A10,10 0 0 1 24,24 H46 C50,24 53,25.5 55.5,28 L61.5,34 H96 A10,10 0 0 1 106,44 V50 H14 Z' Fill='#FFCC00' Opacity='0.55'/>
+                <Path Data='M14,46 H106 V84 A10,10 0 0 1 96,94 H24 A10,10 0 0 1 14,84 Z' Fill='#FFCC00'/>
+                <Canvas x:Name='Bang' RenderTransformOrigin='0.5,0.5' Width='120' Height='120'>
+                  <Canvas.RenderTransform><ScaleTransform x:Name='BangScale' CenterX='60' CenterY='70' ScaleX='0' ScaleY='0'/></Canvas.RenderTransform>
+                  <Rectangle Canvas.Left='55' Canvas.Top='53' Width='10' Height='20' RadiusX='3' RadiusY='3' Fill='#0D0D0D'/>
+                  <Ellipse Canvas.Left='54.5' Canvas.Top='77.5' Width='11' Height='11' Fill='#0D0D0D'/>
+                </Canvas>
+              </Canvas>
+            </Viewbox>
+          </Border>
+        </Grid>
         <TextBlock Text='Claude File' FontSize='26' FontWeight='SemiBold' Foreground='{fg}' HorizontalAlignment='Center' Margin='0,16,0,0'/>
         <TextBlock x:Name='Ver' Text=' ' FontSize='13' Foreground='{sub}' HorizontalAlignment='Center' Margin='0,2,0,0'/>
         <Grid Height='8' Margin='0,24,0,0'>
           <Border x:Name='Track' CornerRadius='4' Background='{track}'/>
           <Border x:Name='Fill' CornerRadius='4' Background='{accent}' HorizontalAlignment='Left' Width='0'/>
         </Grid>
-        <TextBlock x:Name='Status' Text='Ready to install.' FontSize='13' Foreground='{sub}' TextAlignment='Center' TextWrapping='Wrap' Margin='0,12,0,0' MinHeight='36'/>
+        <TextBlock x:Name='Status' Text=' ' FontSize='13' Foreground='{sub}' TextAlignment='Center' TextWrapping='Wrap' Margin='0,12,0,0' MinHeight='36'/>
         <CheckBox x:Name='DeskBox' IsChecked='True' HorizontalAlignment='Center' Margin='0,8,0,0'>Create a desktop shortcut</CheckBox>
-        <StackPanel x:Name='Buttons' Orientation='Horizontal' HorizontalAlignment='Center' Margin='0,22,0,0'>
-          <Button x:Name='CancelBtn' Content='Cancel' Style='{StaticResource Plain}' IsCancel='True' Margin='0,0,10,0'/>
-          <Button x:Name='InstallBtn' Content='Install' Style='{StaticResource Primary}' IsDefault='True'/>
+        <StackPanel x:Name='Buttons' HorizontalAlignment='Center' Margin='0,16,0,0'>
+          <TextBlock Text='Install Claude File' FontSize='17' FontWeight='SemiBold' Foreground='{fg}' HorizontalAlignment='Center'/>
+          <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' Margin='0,12,0,0'>
+            <Button x:Name='NormalBtn' Content='Normal' Style='{StaticResource Primary}' Width='140' Height='34' IsDefault='True' Margin='0,0,10,0'/>
+            <Button x:Name='FullBtn' Content='Full system' Style='{StaticResource Danger}'/>
+          </StackPanel>
+          <TextBlock Text='Full system: every Dangerous setting always on, administrator at every start, no updates.' FontSize='11.5' Foreground='{sub}' TextWrapping='Wrap' TextAlignment='Center' MaxWidth='300' Margin='0,8,0,0'/>
+          <Button x:Name='CancelBtn' Content='Cancel' Style='{StaticResource Link}' IsCancel='True' HorizontalAlignment='Center' Margin='0,6,0,0'/>
         </StackPanel>
       </StackPanel>
     </Grid>
@@ -207,15 +247,15 @@ static class Program
     {
         Stream input;
         long total;
-        if (File.Exists(Source))
+        if (File.Exists(Src))
         {
-            FileStream f = File.OpenRead(Source);
+            FileStream f = File.OpenRead(Src);
             input = f; total = f.Length;
         }
         else
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Source);
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Src);
             req.UserAgent = "ClaudeFileSetup/1.0";
             req.Timeout = 30000;
             WebResponse resp = req.GetResponse();
@@ -261,7 +301,7 @@ static class Program
         string tmp = Path.Combine(Path.GetTempPath(), "ClaudeFile-" + Guid.NewGuid().ToString("N") + ".download");
         try
         {
-            Step(w, 0.02, File.Exists(Source) ? "Reading the install file..." : "Connecting to GitHub...");
+            Step(w, 0.02, File.Exists(Src) ? "Reading the install file..." : "Connecting to GitHub...");
             Download(w, tmp);
 
             Step(w, 0.86, "Checking the download...");
@@ -303,7 +343,8 @@ static class Program
 
             Step(w, 0.98, "Writing the version manifest (" + (Version == "" ? "unknown version" : "version " + Version) + ")...");
             File.WriteAllText(Path.Combine(Dir, "manifest.json"),
-                "{\n  \"name\": \"Claude File\",\n  \"version\": \"" + Version + "\",\n  \"installedAt\": \"" + DateTime.Now.ToString("s") + "\",\n  \"installedBy\": \"ClaudeFileSetup\",\n  \"tutorial\": true\n}\n");
+                "{\n  \"name\": \"Claude File\",\n  \"version\": \"" + Version + "\",\n  \"installedAt\": \"" + DateTime.Now.ToString("s") + "\",\n  \"installedBy\": \"ClaudeFileSetup\",\n  \"tutorial\": true" +
+                (FullSystem ? ",\n  \"edition\": \"full-system\",\n  \"deepAccess\": true" : ",\n  \"edition\": \"normal\"") + "\n}\n");
 
             Step(w, 0.99, "Saving install details...");
             string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClaudeFile");
@@ -323,7 +364,7 @@ static class Program
                 st.Text = "Install failed: " + msg;
                 st.Foreground = new SolidColorBrush(Color.FromRgb(0xE5, 0x48, 0x4D));
                 ((Border)w.FindName("Fill")).Width = 0;
-                ((Button)w.FindName("InstallBtn")).Content = "Try again";
+                ((Button)w.FindName(FullSystem ? "FullBtn" : "NormalBtn")).Content = "Try again";
                 ((Button)w.FindName("CancelBtn")).Content = "Close";
                 ((FrameworkElement)w.FindName("Buttons")).Visibility = Visibility.Visible;
             }));
@@ -334,8 +375,46 @@ static class Program
         }
     }
 
-    static void Begin(Window w)
+    // Full system: the logo turns into the deep-access start-up logo (yellow folder with an exclamation mark).
+    static void ShowFullLogo(Window w, bool animate)
     {
+        FrameworkElement normal = (FrameworkElement)w.FindName("NormalLogo"), deep = (FrameworkElement)w.FindName("DeepLogo");
+        ScaleTransform logo = (ScaleTransform)w.FindName("LogoScale"), bang = (ScaleTransform)w.FindName("BangScale");
+        ((Border)w.FindName("Fill")).Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xCC, 0x00));
+        if (!animate) { normal.Opacity = 0; deep.Opacity = 1; bang.ScaleX = bang.ScaleY = 1; return; }
+        Duration d = new Duration(TimeSpan.FromMilliseconds(320));
+        normal.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, d));
+        deep.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, d));
+        System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames pop = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames();
+        pop.KeyFrames.Add(new System.Windows.Media.Animation.EasingDoubleKeyFrame(0.82, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(160))));
+        pop.KeyFrames.Add(new System.Windows.Media.Animation.EasingDoubleKeyFrame(1.14, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(420))));
+        pop.KeyFrames.Add(new System.Windows.Media.Animation.EasingDoubleKeyFrame(1.0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(640))));
+        logo.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+        logo.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+        System.Windows.Media.Animation.DoubleAnimation b = new System.Windows.Media.Animation.DoubleAnimation(0, 1, new Duration(TimeSpan.FromMilliseconds(380)));
+        b.BeginTime = TimeSpan.FromMilliseconds(380);
+        b.EasingFunction = new System.Windows.Media.Animation.BackEase { Amplitude = 0.8, EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        bang.BeginAnimation(ScaleTransform.ScaleXProperty, b);
+        bang.BeginAnimation(ScaleTransform.ScaleYProperty, b);
+    }
+
+    static void Begin(Window w, bool full)
+    {
+        FullSystem = full;
+        if (full)
+        {
+            Version = FullVersion;
+            ShowVersion(w);
+            ShowFullLogo(w, true);
+        }
+        else
+        {
+            // back to the normal logo (e.g. "Try again" after a failed Full system install)
+            FrameworkElement normal = (FrameworkElement)w.FindName("NormalLogo"), deep = (FrameworkElement)w.FindName("DeepLogo");
+            normal.BeginAnimation(UIElement.OpacityProperty, null); deep.BeginAnimation(UIElement.OpacityProperty, null);
+            normal.Opacity = 1; deep.Opacity = 0;
+            ((Border)w.FindName("Fill")).Background = (Brush)new BrushConverter().ConvertFromString(Themed("{accent}"));
+        }
         TextBlock st = (TextBlock)w.FindName("Status");
         CheckBox desk = (CheckBox)w.FindName("DeskBox");
         st.ClearValue(TextBlock.ForegroundProperty);
@@ -343,7 +422,7 @@ static class Program
         bool desktop = desk.IsChecked == true;
         desk.Visibility = Visibility.Collapsed;
         ((FrameworkElement)w.FindName("Buttons")).Visibility = Visibility.Collapsed;
-        Thread t = new Thread(delegate () { Install(w, desktop); });
+        Thread t = new Thread(delegate () { if (FullSystem) Thread.Sleep(900); Install(w, desktop); }); // let the logo animation play
         t.IsBackground = true;
         t.Start();
     }
@@ -376,10 +455,12 @@ static class Program
         {
             string a = args[i].ToLowerInvariant();
             if (a == "/source" && i + 1 < args.Length) Source = args[++i];
+            else if (a == "/fullsource" && i + 1 < args.Length) FullSource = args[++i];
             else if (a == "/dir" && i + 1 < args.Length) Dir = args[++i];
             else if (a == "/shot" && i + 1 < args.Length) Shot = args[++i];
             else if (a == "/noshortcuts") NoShortcuts = true;
             else if (a == "/auto") Auto = true;
+            else if (a == "/fullsystem") FullSystem = true;
         }
         Application app = new Application();
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -387,8 +468,9 @@ static class Program
         if (Shot != null)
         {
             Window s = OffScreen(Build(SetupBody, "Claude File Setup"));
-            ((TextBlock)s.FindName("Ver")).Text = "Version 1.0";
+            ((TextBlock)s.FindName("Ver")).Text = "Version 1.3";
             Snap(s, Shot + "-1-start.png");
+            FullSystem = true; Version = FullVersion; ShowVersion(s); ShowFullLogo(s, false);
             ((FrameworkElement)s.FindName("DeskBox")).Visibility = Visibility.Collapsed;
             ((FrameworkElement)s.FindName("Buttons")).Visibility = Visibility.Collapsed;
             s.UpdateLayout();
@@ -403,16 +485,18 @@ static class Program
         }
 
         Window setup = Build(SetupBody, "Claude File Setup");
-        ((Button)setup.FindName("InstallBtn")).Click += delegate { Begin(setup); };
+        ((Button)setup.FindName("NormalBtn")).Click += delegate { Begin(setup, false); };
+        ((Button)setup.FindName("FullBtn")).Click += delegate { Begin(setup, true); };
         ((Button)setup.FindName("CancelBtn")).Click += delegate { setup.Close(); };
         setup.Loaded += delegate { Thread t = new Thread(delegate () { LookUpVersion(setup); }); t.IsBackground = true; t.Start(); };
-        if (Auto) setup.Loaded += delegate { Begin(setup); };
+        bool preselectFull = FullSystem;
+        if (Auto) setup.Loaded += delegate { Begin(setup, preselectFull); };
         bool installed = setup.ShowDialog() == true;
         if (!installed) return 1;
         if (Auto) return 0;
 
         Window done = Build(DoneBody, "Claude File");
-        if (Version != "") ((TextBlock)done.FindName("Thanks")).Text = "Thanks for installing Claude File " + Version + ".";
+        if (Version != "") ((TextBlock)done.FindName("Thanks")).Text = "Thanks for installing Claude File " + Version + (FullSystem ? " (full system edition). Windows will ask for administrator permission when it starts." : ".");
         bool run = false;
         ((Button)done.FindName("OkBtn")).Click += delegate { run = ((CheckBox)done.FindName("RunBox")).IsChecked == true; done.Close(); };
         done.ShowDialog();

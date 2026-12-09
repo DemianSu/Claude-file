@@ -96,7 +96,7 @@ const TEXTY = new Set((KINDS.code + ' txt md log csv').split(' '));
 const KIND_LABEL = { image: 'image', video: 'video', audio: 'audio', archive: 'archive' };
 
 let S = structuredClone(DEFAULTS);
-const state = { app: null, deep: false, deepInfo: null, tabs: [], active: 0, clip: null, home: null, mods: [], modRun: {}, modErr: {}, reqSeq: 1, tabSeq: 1 };
+const state = { fullSystem: false, app: null, deep: false, deepInfo: null, tabs: [], active: 0, clip: null, home: null, mods: [], modRun: {}, modErr: {}, reqSeq: 1, tabSeq: 1 };
 
 // ------------------------------------------------------------------ utils
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -275,9 +275,17 @@ function slowConfirm(title, msg, okLabel, cancelLabel, secs) {
 }
 
 // ------------------------------------------------------------------ settings: load / save / apply
+/** The settings as saved to disk. All installs on a PC share this file, so the full system
+    edition never writes its forced values into it - another (normal) install would inherit them. */
+function settingsJson() {
+  if (!state.fullSystem) return JSON.stringify(S, null, 1);
+  const keep = {};
+  for (const k of ['linux', 'showSystem', 'keepDeep', 'autoUpdate']) keep[k] = state.realDanger && k in state.realDanger ? state.realDanger[k] : DEFAULTS[k];
+  return JSON.stringify({ ...S, ...keep }, null, 1);
+}
 const saveSettings = debounce(() => {
   S.session = { tabs: state.tabs.map((t) => t.path), active: state.active };
-  invoke('save_settings', { json: JSON.stringify(S, null, 1) }).catch(() => {});
+  invoke('save_settings', { json: settingsJson() }).catch(() => {});
   syncManifest();
 }, 250);
 /** Mirrors the on/off settings, themes and tutorial state into manifest.json next to the program. */
@@ -305,6 +313,7 @@ function lum(hex) {
 }
 let rowH = 30;
 function applySettings() {
+  if (state.fullSystem) { S.linux = true; S.showSystem = true; S.keepDeep = true; S.autoUpdate = false; } // full system edition: always on, no updates
   const r = document.documentElement;
   r.style.setProperty('--bg', S.theme.bg);
   r.style.setProperty('--text', S.theme.text);
@@ -369,6 +378,7 @@ function isNewer(a, b) {
   return false;
 }
 async function checkForUpdate(manual = false, url = UPDATE_URL) {
+  if (state.fullSystem) { if (manual) toast('Updates are turned off in the full system edition.'); return; }
   if (state.deep) { if (manual) toast('Updates are paused during deep system access.'); return; }
   try {
     if (!state.app) state.app = await within(invoke('app_info'), 4000);
@@ -435,7 +445,7 @@ function showUpdate(m) {
       }
       status('Installing…');
       bar(0.97);
-      await invoke('save_settings', { json: JSON.stringify(S, null, 1) });
+      await invoke('save_settings', { json: settingsJson() });
       await invoke('apply_update', bytes, { headers: { 'cf-version': String(m.version) } });
       status('Restarting Claude File…');
       bar(1);
@@ -526,7 +536,7 @@ function renderTour() {
 window.addEventListener('resize', renderTour);
 /** Shows the tour the first time the app is ever opened (after the opening animation). */
 function maybeFirstRunTour() {
-  if (S.tutorialDone || window.__CF_DEEP__) return;
+  if (S.tutorialDone || (window.__CF_DEEP__ && !state.fullSystem)) return;
   const wait = setInterval(() => { if (introEl.hidden) { clearInterval(wait); startTour(); } }, 150);
 }
 
@@ -713,7 +723,7 @@ async function loadDeep() {
   document.body.classList.toggle('deep', state.deep);
   if (state.deep) {
     const extra = (state.deepInfo.rights || []).includes('read') ? ', including folders locked to administrators' : '';
-    $('#deepbar').innerHTML = `<span>⚠ DEEP SYSTEM ACCESS is on - Claude File is running as administrator and shows everything${extra}. Changes here can break Windows.</span><button class="btn" id="deepOff">Leave deep access</button>`;
+    $('#deepbar').innerHTML = `<span>⚠ ${state.fullSystem ? 'FULL SYSTEM - ' : ''}DEEP SYSTEM ACCESS is on - Claude File is running as administrator and shows everything${extra}. Changes here can break Windows.</span><button class="btn" id="deepOff">Leave deep access</button>`;
     $('#deepOff').onclick = leaveDeep;
     applyMods();
     renderAll();
@@ -723,8 +733,9 @@ async function loadDeep() {
 }
 async function leaveDeep() {
   try {
-    await invoke('save_settings', { json: JSON.stringify(S, null, 1) });
-    await invoke('update_manifest', { patch: { deepAccess: false } }); // otherwise "keep deep access on" would bring it straight back
+    await invoke('save_settings', { json: settingsJson() });
+    // otherwise "keep deep access on" would bring it straight back; the full system edition only skips the next start
+    await invoke('update_manifest', { patch: state.fullSystem ? { skipDeepOnce: true } : { deepAccess: false } });
     await invoke('leave_deep');
     await invoke('exit_app');
   } catch (e) { fail(e); }
@@ -738,7 +749,7 @@ async function enterDeep() {
   for (const [title, msg] of steps) if (!(await confirmDlg(title, msg, 'Yes', true, 'No', 3))) return;
   const t = toast('Waiting for Windows administrator permission…', { sticky: true });
   try {
-    await invoke('save_settings', { json: JSON.stringify(S, null, 1) });
+    await invoke('save_settings', { json: settingsJson() });
     // With "Keep deep system access on", the manifest remembers it for every later start.
     await invoke('update_manifest', { patch: { deepAccess: !!S.keepDeep, settings: { ...manifestOnOff() } } });
     await invoke('relaunch_admin');
@@ -1617,6 +1628,7 @@ function bgMenu(x, y) {
 }
 
 // ------------------------------------------------------------------ settings panel
+const lockOr = (html) => (state.fullSystem ? '<span class="lockon" title="Full system edition">Always on</span>' : html);
 const sw = (attr, key, on) => `<div class="sw${on ? ' on' : ''}" ${attr}="${esc(key)}" role="switch" aria-checked="${!!on}" tabindex="0"></div>`;
 const icoPrev = (name, fb) => `<span class="icoprev">${name ? `<img src="${ICON_URL}${encodeURIComponent(name)}" data-fb="${fb}">` : svg(fb)}</span>`;
 function buildSettings() {
@@ -1661,15 +1673,15 @@ function buildSettings() {
     <div class="row"><div class="lbl">Your own CSS tweak<small>Applied instantly as you type</small></div></div>
     <textarea id="cssIn" spellcheck="false" placeholder="/* example */&#10;.item .nm { letter-spacing: .3px; }"></textarea>
     <h3>About &amp; updates</h3>
-    <div class="row"><div class="lbl">Claude File version ${esc(state.app ? state.app.version : '…')}<small>${esc(state.app ? state.app.folder : '')}</small></div><button class="btn" data-act="checkUpdate">Check for updates</button></div>
-    <div class="row"><div class="lbl">Look for updates when the app starts<small>Asks GitHub for the newest version number. Nothing about you or your files is sent.</small></div>${sw('data-toggle', 'autoUpdate', S.autoUpdate)}</div>
+    <div class="row"><div class="lbl">Claude File version ${esc(state.app ? state.app.version : '…')}<small>${esc(state.app ? state.app.folder : '')}</small></div>${state.fullSystem ? '<span class="lockon">Full system edition</span>' : '<button class="btn" data-act="checkUpdate">Check for updates</button>'}</div>
+    ${state.fullSystem ? '<p class="note">Updates are turned off in the full system edition.</p>' : `<div class="row"><div class="lbl">Look for updates when the app starts<small>Asks GitHub for the newest version number. Nothing about you or your files is sent.</small></div>${sw('data-toggle', 'autoUpdate', S.autoUpdate)}</div>`}
     <div class="dangerbox">
       <h3>⚠ Dangerous</h3>
-      <p class="note">Off by default. Each one asks you first before it switches on.</p>
-      <div class="row"><div class="lbl">Linux apps support<small>Experimental. Runs Linux programs and .sh scripts through WSL (the Linux system inside Windows). Adds “Run in Linux” to the right-click menu.</small></div>${sw('data-danger', 'linux', S.linux)}</div>
-      <div class="row"><div class="lbl">See secret system files<small>Shows the files Windows hides for its own use, such as desktop.ini. They appear see-through and striped with a “system” tag.</small></div>${sw('data-danger', 'showSystem', S.showSystem)}</div>
-      <div class="row"><div class="lbl">Deep system access<small>The most dangerous one. Restarts Claude File as administrator (Windows asks for permission) and turns it into a full system file manager, like a root explorer on Android: every hidden and system file, hidden boot and recovery drives outside the normal Windows area, and the Linux system files. It switches itself off when you close the app, unless the switch below is on.${state.deep ? ' Script mods are paused while it is on.' : ''}</small></div>${sw('data-deep', 'deep', state.deep)}</div>
-      <div class="row"><div class="lbl">Keep deep system access on<small>Once deep system access has been turned on, it comes back every time you open Claude File - Windows asks for administrator permission at each start - until you switch this off. Remembered in the install manifest.</small></div>${sw('data-danger', 'keepDeep', S.keepDeep)}</div>
+      <p class="note">${state.fullSystem ? '<b>Full system edition:</b> all of these are always on and cannot be switched off. Windows asks for administrator permission each time the app starts.' : 'Off by default. Each one asks you first before it switches on.'}</p>
+      <div class="row"><div class="lbl">Linux apps support<small>Experimental. Runs Linux programs and .sh scripts through WSL (the Linux system inside Windows). Adds “Run in Linux” to the right-click menu.</small></div>${lockOr(sw('data-danger', 'linux', S.linux))}</div>
+      <div class="row"><div class="lbl">See secret system files<small>Shows the files Windows hides for its own use, such as desktop.ini. They appear see-through and striped with a “system” tag.</small></div>${lockOr(sw('data-danger', 'showSystem', S.showSystem))}</div>
+      <div class="row"><div class="lbl">Deep system access<small>The most dangerous one. Restarts Claude File as administrator (Windows asks for permission) and turns it into a full system file manager, like a root explorer on Android: every hidden and system file, hidden boot and recovery drives outside the normal Windows area, and the Linux system files. It switches itself off when you close the app, unless the switch below is on.${state.deep ? ' Script mods are paused while it is on.' : ''}</small></div>${lockOr(sw('data-deep', 'deep', state.deep))}</div>
+      <div class="row"><div class="lbl">Keep deep system access on<small>Once deep system access has been turned on, it comes back every time you open Claude File - Windows asks for administrator permission at each start - until you switch this off. Remembered in the install manifest.</small></div>${lockOr(sw('data-danger', 'keepDeep', S.keepDeep))}</div>
     </div>
     <h3>Reset</h3>
     <div class="row"><div class="lbl">Put everything back<small>Colors, toggles, icons, mods and pinned folders return to how they were on first start</small></div><button class="btn danger" data-act="reset">Reset all settings</button></div>
@@ -1766,6 +1778,7 @@ sBody.addEventListener('click', async (ev) => {
     case 'reset':
       if (await confirmDlg('Reset all settings?', 'Colors, toggles, custom icons, mods and pinned folders go back to their defaults. Your files are not touched.', 'Reset', true)) {
         S = structuredClone(DEFAULTS);
+        if (state.fullSystem) state.realDanger = null;
         applySettings();
         saveSettings();
         buildSettings();
@@ -2022,6 +2035,10 @@ async function init() {
     S = structuredClone(DEFAULTS);
     warn = "Your settings file couldn't be read, so default settings are being used.";
   }
+  // Full system edition (a separate build): remember the real values of the forced settings,
+  // so they are never written into the settings file that every install on this PC shares.
+  state.fullSystem = !!window.__CF_FULL_SYSTEM__;
+  if (state.fullSystem) state.realDanger = { linux: S.linux, showSystem: S.showSystem, keepDeep: S.keepDeep, autoUpdate: S.autoUpdate };
   // The install manifest decides whether the first-run tutorial is still owed:
   // a fresh install says tutorial = true; finishing the tutorial sets it to false.
   try {
@@ -2048,6 +2065,7 @@ async function init() {
   invoke('app_info').then((a) => { state.app = a; }).catch(() => {});
   if (S.autoUpdate && !window.__CF_DEEP__) setTimeout(() => checkForUpdate(false), 2500);
   if (warn) toast(warn, { err: true });
-  if (window.__CF_DEEP_REFUSED__) toast("Deep system access is set to stay on, but Windows didn't give administrator permission this time, so Claude File started normally. To stop being asked, switch off “Keep deep system access on” in Settings > Dangerous.", { err: true });
+  if (window.__CF_DEEP_REFUSED__ && state.fullSystem) toast("Full system edition: Windows didn't give administrator permission this time, so Claude File started without deep system access. It will ask again next time.", { err: true });
+  else if (window.__CF_DEEP_REFUSED__) toast("Deep system access is set to stay on, but Windows didn't give administrator permission this time, so Claude File started normally. To stop being asked, switch off “Keep deep system access on” in Settings > Dangerous.", { err: true });
 }
 init().catch((e) => { document.body.insertAdjacentHTML('beforeend', `<div class="toast err" style="position:fixed;left:20px;top:20px;z-index:999">Claude File couldn't start: ${esc(e)}</div>`); });

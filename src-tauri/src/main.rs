@@ -91,6 +91,11 @@ fn filetime_ms(ft: u64) -> i64 {
     }
 }
 
+/// The "full system" edition: every Dangerous setting always on, deep system access
+/// at every start (Windows still asks each time), no update checks.
+/// Built with:  cargo build --release --features full-system
+const FULL_SYSTEM: bool = cfg!(feature = "full-system");
+
 /// Set when the app was restarted as administrator ("deep system access"): the
 /// elevated copy may run under a different Windows account, so it is told where
 /// the original user's settings live.
@@ -1858,9 +1863,20 @@ fn main() {
     let mut deep_refused = false;
     if !deep && args.is_empty() {
         if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-            let m = read_manifest_at(&dir);
-            let kept = m.get("deepAccess").and_then(|v| v.as_bool()) == Some(true)
-                && m.get("settings").and_then(|s| s.get("keepDeep")).and_then(|v| v.as_bool()) == Some(true);
+            let mut m = read_manifest_at(&dir);
+            // The full system edition is a separate build (cargo feature "full-system"): it always
+            // asks Windows for administrator permission at start.
+            let mut kept = FULL_SYSTEM
+                || (m.get("deepAccess").and_then(|v| v.as_bool()) == Some(true)
+                    && m.get("settings").and_then(|s| s.get("keepDeep")).and_then(|v| v.as_bool()) == Some(true));
+            // "Leave deep access" in the full-system edition: start normally just this once.
+            if m.get("skipDeepOnce").and_then(|v| v.as_bool()) == Some(true) {
+                kept = false;
+                if let Some(o) = m.as_object_mut() {
+                    o.remove("skipDeepOnce");
+                }
+                let _ = fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap_or_default());
+            }
             if kept {
                 match relaunch_elevated() {
                     Ok(()) => std::process::exit(0),
@@ -1870,10 +1886,18 @@ fn main() {
         }
     }
     let mut builder = tauri::Builder::default();
-    if deep || deep_refused {
-        // Tell the window before it draws anything (deep: it opens on the deep-access warning).
-        let script = if deep { "window.__CF_DEEP__ = true;" } else { "window.__CF_DEEP_REFUSED__ = true;" };
-        builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("cfdeep").js_init_script(script.to_string()).build());
+    // Tell the window before it draws anything (deep: it opens on the deep-access warning).
+    let mut script = String::new();
+    if deep {
+        script.push_str("window.__CF_DEEP__ = true;");
+    } else if deep_refused {
+        script.push_str("window.__CF_DEEP_REFUSED__ = true;");
+    }
+    if FULL_SYSTEM {
+        script.push_str("window.__CF_FULL_SYSTEM__ = true;");
+    }
+    if !script.is_empty() {
+        builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("cfdeep").js_init_script(script).build());
     }
     builder
         .register_asynchronous_uri_scheme_protocol("cf", |_ctx, request, responder| {
