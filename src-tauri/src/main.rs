@@ -1332,22 +1332,63 @@ fn app_version() -> String {
 /// Every installation carries a small manifest.json next to the program that
 /// says which version it is. It is refreshed on start so it is always true.
 fn write_install_manifest(dir: &Path, version: &str) {
-    let path = dir.join("manifest.json");
-    let old: serde_json::Value = fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(serde_json::json!({}));
-    if old.get("version").and_then(|v| v.as_str()) == Some(version) {
+    let mut m = read_manifest_at(dir);
+    if m.get("version").and_then(|v| v.as_str()) == Some(version) && m.get("name").is_some() {
         return;
     }
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let mut m = serde_json::json!({ "name": "Claude File", "version": version, "updatedAtUnix": stamp });
-    for keep in ["installedAt", "installedBy"] {
-        if let Some(v) = old.get(keep) {
-            m[keep] = v.clone();
+    // everything else in the manifest (settings, themes, tutorial, install details) is kept
+    if let Some(prev) = m.get("version").cloned() {
+        if prev.as_str() != Some(version) && prev.as_str() != Some("") {
+            m["previousVersion"] = prev;
         }
     }
-    if let Some(prev) = old.get("version") {
-        m["previousVersion"] = prev.clone();
-    }
-    let _ = fs::write(path, serde_json::to_string_pretty(&m).unwrap_or_default());
+    m["name"] = "Claude File".into();
+    m["version"] = version.into();
+    m["updatedAtUnix"] = stamp.into();
+    let _ = fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap_or_default());
+}
+
+/// The manifest as a JSON object ({} if there is none yet or it is unreadable).
+fn read_manifest_at(dir: &Path) -> serde_json::Value {
+    fs::read_to_string(dir.join("manifest.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+fn install_dir() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| nice_err(&e))?;
+    exe.parent().map(Path::to_path_buf).ok_or_else(|| "Can't find the install folder.".to_string())
+}
+
+#[tauri::command]
+async fn read_manifest() -> Result<serde_json::Value, String> {
+    bg(4, || Ok(read_manifest_at(&install_dir()?))).await
+}
+
+/// Merge the given keys into the manifest (the app mirrors its on/off settings,
+/// themes and tutorial state there). Only writes when something changed.
+#[tauri::command]
+async fn update_manifest(patch: serde_json::Value) -> Result<(), String> {
+    work(move || {
+        let dir = install_dir()?;
+        let mut m = read_manifest_at(&dir);
+        let before = m.clone();
+        if let (Some(obj), Some(p)) = (m.as_object_mut(), patch.as_object()) {
+            for (k, v) in p {
+                if !matches!(k.as_str(), "name" | "version") {
+                    obj.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        if m != before {
+            fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap_or_default()).map_err(|e| nice_err(&e))?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -1733,6 +1774,8 @@ fn main() {
             list_mods,
             list_fonts,
             app_info,
+            read_manifest,
+            update_manifest,
             apply_update,
             deep_info,
             relaunch_admin,

@@ -1,10 +1,12 @@
 {
     "name":  "Claude File",
-    "version":  "1.0",
+    "version":  "1.1",
     "notes":  [
-                  "First release."
+                  "The install manifest now records your on/off settings, your themes and whether the tutorial is still to come.",
+                  "Finishing the first-run tutorial marks it done in the manifest straight away.",
+                  "A fresh install always shows the tutorial once."
               ],
     "download":  "https://raw.githubusercontent.com/DemianSu/Claude-file/main/dist/ClaudeFile.exe",
-    "size":  10856448,
-    "sha256":  "debc00ef1bbafa3c41f46bcf7c5b9cf6fdef36fa1cae1ecfae9abdce8279857c"
+    "size":  10947072,
+    "sha256":  "25aa540ae9ffad2bc8aef62b2a4318490cce8b16defccffc045ece3cdb629261"
 }

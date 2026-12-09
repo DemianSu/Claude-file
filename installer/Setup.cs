@@ -303,7 +303,7 @@ static class Program
 
             Step(w, 0.98, "Writing the version manifest (" + (Version == "" ? "unknown version" : "version " + Version) + ")...");
             File.WriteAllText(Path.Combine(Dir, "manifest.json"),
-                "{\n  \"name\": \"Claude File\",\n  \"version\": \"" + Version + "\",\n  \"installedAt\": \"" + DateTime.Now.ToString("s") + "\",\n  \"installedBy\": \"ClaudeFileSetup\"\n}\n");
+                "{\n  \"name\": \"Claude File\",\n  \"version\": \"" + Version + "\",\n  \"installedAt\": \"" + DateTime.Now.ToString("s") + "\",\n  \"installedBy\": \"ClaudeFileSetup\",\n  \"tutorial\": true\n}\n");
 
             Step(w, 0.99, "Saving install details...");
             string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClaudeFile");

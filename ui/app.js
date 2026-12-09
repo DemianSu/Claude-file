@@ -277,7 +277,19 @@ function slowConfirm(title, msg, okLabel, cancelLabel, secs) {
 const saveSettings = debounce(() => {
   S.session = { tabs: state.tabs.map((t) => t.path), active: state.active };
   invoke('save_settings', { json: JSON.stringify(S, null, 1) }).catch(() => {});
+  syncManifest();
 }, 250);
+/** Mirrors the on/off settings, themes and tutorial state into manifest.json next to the program. */
+function syncManifest() {
+  const onOff = {};
+  for (const [k, v] of Object.entries(S)) if (typeof v === 'boolean' && k !== 'tutorialDone') onOff[k] = v;
+  invoke('update_manifest', { patch: {
+    tutorial: !S.tutorialDone, // true = the first-run tutorial has not been finished yet
+    settings: onOff,
+    theme: { ...S.theme },
+    themes: S.savedThemes.map((t) => ({ name: t.name, bg: t.bg, text: t.text, accent: t.accent })),
+  } }).catch(() => {});
+}
 
 function lum(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex);
@@ -473,6 +485,7 @@ function endTour() {
   el.classList.add('bye');
   setTimeout(() => el.remove(), 350);
   S.tutorialDone = true;
+  invoke('update_manifest', { patch: { tutorial: false } }).catch(() => {}); // straight away, not waiting for the next save
   saveSettings();
   listEl.focus();
 }
@@ -1981,7 +1994,15 @@ async function init() {
     S = structuredClone(DEFAULTS);
     warn = "Your settings file couldn't be read, so default settings are being used.";
   }
+  // The install manifest decides whether the first-run tutorial is still owed:
+  // a fresh install says tutorial = true; finishing the tutorial sets it to false.
+  try {
+    const man = await within(invoke('read_manifest'), 3000);
+    if (man.tutorial === true) S.tutorialDone = false;
+    else if (man.tutorial === false) S.tutorialDone = true;
+  } catch (e) { /* keep what the settings say */ }
   applySettings();
+  syncManifest();
   const paths = S.restoreTabs && S.session.tabs.length ? S.session.tabs.slice(0, 20) : [HOME];
   const active = S.session.active || 0;
   for (const p of paths) newTab(p, false);
