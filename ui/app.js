@@ -45,6 +45,8 @@ const DEFAULTS = {
   linux: false,
   showSystem: false,
   tutorialDone: false,
+  seerWrap: true,
+  seerFont: 14,
   autoUpdate: true,
   keepDeep: false,
   zebra: false,
@@ -676,6 +678,7 @@ function closeTab(i) {
 function switchTab(i) {
   state.active = Math.max(0, Math.min(i, state.tabs.length - 1));
   $('#filter').value = cur().filter;
+  syncTypeFilter();
   renderAll();
   saveSettings();
 }
@@ -691,7 +694,7 @@ function go(path, tab = cur(), opt = {}) {
   tab.search = null;
   tab.filter = '';
   tab.selectAfter = opt.select || null;
-  if (tab === cur()) $('#filter').value = '';
+  if (tab === cur()) { $('#filter').value = ''; syncTypeFilter(); }
   load(tab);
   fireNav(path);
   saveSettings();
@@ -867,14 +870,21 @@ window.addEventListener('focus', () => {
 });
 
 // ------------------------------------------------------------------ view (filter + sort)
+/** "*.exe", ".py" or "ext:png" -> "exe"/"py"/"png" (show only that file type); anything else -> null. */
+function extQuery(q) {
+  const m = /^\s*(?:\*\.|ext:|\.)([a-z0-9]+)\s*$/i.exec(q || '');
+  return m ? m[1].toLowerCase() : null;
+}
 function computeView(tab) {
   const f = tab.search ? '' : tab.filter.toLowerCase();
+  const onlyExt = extQuery(f);
   let hidden = 0;
   let arr = [];
   const showH = S.showHidden;
   for (const e of tab.entries) {
     if (!state.deep && (isSys(e) ? !S.showSystem : !showH && e.a & HIDDEN)) { hidden++; continue; }
-    if (f && !e.n.toLowerCase().includes(f)) continue;
+    if (onlyExt) { if (e.d || extOf(e.n) !== onlyExt) continue; }
+    else if (f && !e.n.toLowerCase().includes(f)) continue;
     arr.push(e);
   }
   tab.hiddenCount = hidden;
@@ -1483,6 +1493,180 @@ function iconsChanged() {
   if (!$('#settings').hidden) buildSettings();
 }
 
+// ------------------------------------------------------------------ Claude File Seer (built-in text editor)
+const seer = { open: false, path: '', name: '', crlf: false, saved: '', readonly: false, findMode: false };
+const seerEl = $('#seer'), seerText = $('#seerText');
+const seerDirty = () => seer.open && !seer.readonly && seerText.value !== seer.saved;
+let seerInfoTimer = 0;
+function seerUpdate() {
+  $('#seerDirty').hidden = !seerDirty();
+  const v = seerText.value, pos = seerText.selectionStart, before = v.slice(0, pos);
+  const ln = before.split('\n').length, col = pos - before.lastIndexOf('\n');
+  const sel = Math.abs(seerText.selectionEnd - seerText.selectionStart);
+  $('#seerPos').textContent = `Ln ${numFmt.format(ln)}, Col ${numFmt.format(col)}` + (sel ? ` · ${numFmt.format(sel)} selected` : '');
+  clearTimeout(seerInfoTimer);
+  seerInfoTimer = setTimeout(() => {
+    let lines = 1;
+    for (let i = 0; i < v.length; i++) if (v.charCodeAt(i) === 10) lines++;
+    $('#seerInfo').textContent = `${numFmt.format(v.length)} characters · ${numFmt.format(lines)} lines · UTF-8 · ${seer.crlf ? 'Windows (CRLF)' : 'Unix (LF)'}${seer.readonly ? ' · Read-only' : ''}`;
+  }, 120);
+}
+function seerApplyView() {
+  seerText.style.whiteSpace = S.seerWrap ? 'pre-wrap' : 'pre';
+  seerText.wrap = S.seerWrap ? 'soft' : 'off';
+  seerText.style.fontSize = S.seerFont + 'px';
+  $('#seerWrap').classList.toggle('on', S.seerWrap);
+}
+async function openSeer(path, name) {
+  if (seer.open && !(await seerLeave())) return;
+  let f;
+  try { f = await within(invoke('read_text', { path }), 9000); } catch (e) { return fail(e); }
+  if (f.binary && !(await confirmDlg('Not a text file', `“${name}” doesn't look like text - it may be a program or a picture. It would show as unreadable characters, and saving it would damage it, so it opens read-only.`, 'Open read-only', false, 'Cancel'))) return;
+  const notes = [];
+  if (f.truncated) notes.push('This file is larger than 8 MB - only the first 8 MB is shown, read-only.');
+  if (f.binary) notes.push('Not a text file - opened read-only.');
+  else if (f.readonly) notes.push('This file is marked read-only, so it can’t be saved here.');
+  if (!f.binary && f.text.includes('�')) notes.push('This file isn’t saved as UTF-8 - some special characters may show as � and would change if you save.');
+  seer.path = path;
+  seer.name = name;
+  seer.crlf = f.text.includes('\r\n');
+  seer.readonly = f.readonly || f.binary || f.truncated;
+  seer.findMode = false;
+  const text = f.text.replace(/\r\n/g, '\n');
+  seer.saved = text;
+  seerText.value = text;
+  seerText.readOnly = seer.readonly;
+  for (const id of ['seerSave', 'seerUndo', 'seerRedo', 'seerReplaceAll']) $('#' + id).disabled = seer.readonly;
+  $('#seerReplace').disabled = seer.readonly;
+  $('#seerNote').textContent = notes.join('  ');
+  $('#seerNote').classList.toggle('on', notes.length > 0);
+  $('#seerName').textContent = name;
+  $('#seerPath').textContent = parentOf(path);
+  hideMenu();
+  openSettings(false);
+  seerEl.hidden = false;
+  seer.open = true;
+  seerApplyView();
+  seerText.focus();
+  seerText.setSelectionRange(0, 0);
+  seerText.scrollTop = 0;
+  seerUpdate();
+}
+async function seerSave() {
+  if (!seer.open || seer.readonly) return false;
+  const text = seerText.value;
+  try {
+    await invoke('write_text', { path: seer.path, content: seer.crlf ? text.replace(/\n/g, '\r\n') : text });
+  } catch (e) { fail('Couldn’t save: ' + e); return false; }
+  seer.saved = text;
+  seerUpdate();
+  toast(`Saved “${seer.name}”.`);
+  for (const x of state.tabs) softRefresh(x);
+  return true;
+}
+/** Save / Don't save / Cancel - resolves 'save', 'discard' or 'cancel'. */
+function seerAskSave() {
+  return new Promise((res) => {
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; res(v); modalClose && modalClose(); } };
+    const d = openModal(`<h3>Save changes to “${esc(seer.name)}”?</h3><p>If you don’t save, your changes will be lost.</p><div class="acts"><button class="btn" data-c>Cancel</button><button class="btn" data-n>Don’t save</button><button class="btn primary" data-s>Save</button></div>`, () => finish('cancel'));
+    d.querySelector('[data-s]').onclick = () => finish('save');
+    d.querySelector('[data-n]').onclick = () => finish('discard');
+    d.querySelector('[data-c]').onclick = () => finish('cancel');
+    d.querySelector('[data-s]').focus();
+  });
+}
+/** Ask about unsaved changes. Resolves true when it is fine to close the current file. */
+async function seerLeave() {
+  if (!seerDirty()) return true;
+  const c = await seerAskSave();
+  if (c === 'cancel' || (c === 'save' && !(await seerSave()))) { seerText.focus(); return false; }
+  return true;
+}
+async function seerExit() {
+  if (!seer.open || !(await seerLeave())) return;
+  seer.open = false;
+  seerEl.hidden = true;
+  seerText.value = '';
+  seer.saved = '';
+  listEl.focus();
+}
+function seerCopy() {
+  const s = seerText.selectionStart, e = seerText.selectionEnd;
+  const txt = s !== e ? seerText.value.slice(s, e) : seerText.value;
+  const done = () => toast(s !== e ? 'Copied the selection.' : 'Copied everything.');
+  (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(done, () => {
+    seerText.focus();
+    if (s === e) seerText.select();
+    document.execCommand('copy');
+    seerText.setSelectionRange(s, e);
+    done();
+  });
+}
+function seerFindNext(back) {
+  const q = $('#seerFind').value;
+  if (!q) { $('#seerFind').focus(); return; }
+  const v = seerText.value.toLowerCase(), needle = q.toLowerCase();
+  let i = back ? v.lastIndexOf(needle, Math.max(0, seerText.selectionStart - 1)) : v.indexOf(needle, seerText.selectionEnd);
+  if (i < 0) i = back ? v.lastIndexOf(needle) : v.indexOf(needle); // wrap around
+  if (i < 0) { toast(`“${q}” wasn’t found.`); return; }
+  seerText.focus();
+  seerText.setSelectionRange(i, i + q.length);
+  if (!S.seerWrap) {
+    const line = seerText.value.slice(0, i).split('\n').length - 1;
+    const lh = parseFloat(getComputedStyle(seerText).lineHeight) || 20;
+    seerText.scrollTop = Math.max(0, line * lh - seerText.clientHeight / 3);
+  } else { seerText.blur(); seerText.focus(); } // makes the browser scroll the match into view
+  seer.findMode = true; // the next Enter in the text finds again instead of adding a line
+  seerUpdate();
+}
+function seerReplaceAll() {
+  if (seer.readonly) return;
+  const q = $('#seerFind').value, r = $('#seerReplace').value;
+  if (!q) { toast('Type what to find first.'); $('#seerFind').focus(); return; }
+  const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  const count = (seerText.value.match(re) || []).length;
+  if (!count) { toast(`“${q}” wasn’t found.`); return; }
+  const next = seerText.value.replace(re, () => r);
+  seerText.focus();
+  seerText.select();
+  document.execCommand('insertText', false, next); // keeps Undo working
+  toast(`Replaced ${numFmt.format(count)} time${count === 1 ? '' : 's'}.`);
+  seerUpdate();
+}
+function seerKey(ev) {
+  const k = ev.key, ctrl = ev.ctrlKey || ev.metaKey, id = ev.target && ev.target.id;
+  if (k === 'Escape') { ev.preventDefault(); if (id === 'seerFind' || id === 'seerReplace') seerText.focus(); else seerExit(); return; }
+  if (ctrl && (k === 's' || k === 'S')) { ev.preventDefault(); seerSave(); return; }
+  if (ctrl && (k === 'f' || k === 'F')) { ev.preventDefault(); $('#seerFind').focus(); $('#seerFind').select(); return; }
+  if (ctrl && (k === 'h' || k === 'H')) { ev.preventDefault(); $('#seerReplace').focus(); return; }
+  if (ctrl && (k === 'w' || k === 'W')) { ev.preventDefault(); seerExit(); return; }
+  if (k === 'F3' || (ctrl && (k === 'g' || k === 'G'))) { ev.preventDefault(); seerFindNext(ev.shiftKey); return; }
+  if (id === 'seerFind' && k === 'Enter') { ev.preventDefault(); seerFindNext(ev.shiftKey); return; }
+  if (id === 'seerReplace' && k === 'Enter') { ev.preventDefault(); seerReplaceAll(); return; }
+  if (ev.target === seerText) {
+    if (k === 'Enter' && seer.findMode && !ctrl) { ev.preventDefault(); seerFindNext(ev.shiftKey); return; }
+    if (!['Shift', 'Control', 'Alt', 'Meta'].includes(k)) seer.findMode = false;
+    if (k === 'Tab' && !ctrl && !ev.altKey) { ev.preventDefault(); if (!seer.readonly) document.execCommand('insertText', false, '\t'); return; }
+  }
+  // keep the explorer's own shortcuts (new tab, reload, path bar...) from firing while editing
+  if (k === 'F5' || k === 'F7' || (ctrl && 'tTlLnNeErRpPjJuU'.includes(k))) ev.preventDefault();
+}
+seerText.addEventListener('input', seerUpdate);
+seerText.addEventListener('keyup', seerUpdate);
+seerText.addEventListener('click', seerUpdate);
+seerText.addEventListener('mousedown', () => { seer.findMode = false; });
+seerText.addEventListener('select', seerUpdate);
+$('#seerSave').onclick = () => seerSave();
+$('#seerCopy').onclick = seerCopy;
+$('#seerExit').onclick = () => seerExit();
+$('#seerUndo').onclick = () => { seerText.focus(); document.execCommand('undo'); seerUpdate(); };
+$('#seerRedo').onclick = () => { seerText.focus(); document.execCommand('redo'); seerUpdate(); };
+$('#seerReplaceAll').onclick = seerReplaceAll;
+$('#seerWrap').onclick = () => { S.seerWrap = !S.seerWrap; seerApplyView(); saveSettings(); seerText.focus(); };
+$('#seerSmaller').onclick = () => { S.seerFont = Math.max(9, S.seerFont - 1); seerApplyView(); saveSettings(); };
+$('#seerBigger').onclick = () => { S.seerFont = Math.min(32, S.seerFont + 1); seerApplyView(); saveSettings(); };
+
 // ------------------------------------------------------------------ context menu
 function showMenu(x, y, items) {
   const m = $('#ctx');
@@ -1587,6 +1771,7 @@ function itemMenu(x, y) {
   const lp = full.toLowerCase(), ext = one ? extOf(one.n) : '';
   showMenu(x, y, [
     one && ['Open', () => openEntry(one), 'Enter'],
+    one && !one.d && !one.kind && ['See with Claude File Seer', () => openSeer(full, one.n)],
     one && one.d && ['Open in new tab', () => openEntry(one, tab, true)],
     one && !one.d && (RUN_DIRECT.has(ext) || RUN_TERMINAL.has(ext)) && ['Run program', () => runProgram(full, RUN_TERMINAL.has(ext) ? 'terminal' : 'direct')],
     one && !one.d && RUN_TERMINAL_TOO.has(ext) && ['Run in a terminal (stays open)', () => runProgram(full, 'terminal')],
@@ -1841,7 +2026,7 @@ $('#banner').addEventListener('click', (ev) => {
   if (b.dataset.b === 'stop') stopLoading(t);
   else if (b.dataset.b === 'retry') load(t);
   else if (b.dataset.b === 'up') goUp();
-  else if (b.dataset.b === 'endsearch') { t.search = null; t.filter = ''; $('#filter').value = ''; load(t); }
+  else if (b.dataset.b === 'endsearch') { t.search = null; t.filter = ''; $('#filter').value = ''; syncTypeFilter(); load(t); }
 });
 
 // address bar
@@ -1880,9 +2065,29 @@ filterEl.addEventListener('input', () => {
   const t = cur();
   t.filter = filterEl.value;
   $('#filterBox').classList.toggle('has', !!t.filter);
+  syncTypeFilter();
   if (t.search) { t.search = null; load(t); return; }
   listEl.scrollTop = 0;
   viewChanged(t);
+});
+// "All types / .exe / .py …" picker: it just writes "*.exe" into the filter box.
+const typeSel = $('#typeFilter');
+function syncTypeFilter() {
+  const ext = extQuery(filterEl.value);
+  const known = ext && [...typeSel.options].some((o) => o.value === ext);
+  typeSel.value = !ext ? '' : known ? ext : 'other';
+  typeSel.classList.toggle('on', !!ext);
+}
+typeSel.addEventListener('change', async () => {
+  let ext = typeSel.value;
+  if (ext === 'other') {
+    const typed = await ask('Show only one file type', '', 'Show', 'Type a file ending, for example mp3, docx or bat.');
+    ext = (typed || '').trim().replace(/^\*?\./, '').toLowerCase();
+    if (!/^[a-z0-9]+$/.test(ext)) { syncTypeFilter(); return; }
+  }
+  filterEl.value = ext ? '*.' + ext : '';
+  filterEl.dispatchEvent(new Event('input'));
+  listEl.focus();
 });
 filterEl.addEventListener('keydown', (ev) => {
   ev.stopPropagation();
@@ -1897,6 +2102,7 @@ function clearFilter() {
   filterEl.value = '';
   t.filter = '';
   $('#filterBox').classList.remove('has');
+  syncTypeFilter();
   if (t.search) { t.search = null; load(t); } else viewChanged(t);
 }
 $('#filterClear').onclick = clearFilter;
@@ -1944,8 +2150,8 @@ listEl.addEventListener('contextmenu', (ev) => {
 document.addEventListener('contextmenu', (ev) => { if (!ev.target.closest('input, textarea')) ev.preventDefault(); });
 document.addEventListener('mousedown', (ev) => {
   if (!ev.target.closest('#ctx')) hideMenu();
-  if (ev.button === 3) { ev.preventDefault(); goBack(); }
-  if (ev.button === 4) { ev.preventDefault(); goFwd(); }
+  if (ev.button === 3) { ev.preventDefault(); if (!seer.open) goBack(); }
+  if (ev.button === 4) { ev.preventDefault(); if (!seer.open) goFwd(); }
   if (ev.target === $('#modal')) modalClose && modalClose();
   if (!$('#settings').hidden && !ev.target.closest('#settings, #btnSettings, #modal, #ctx, #toasts, #intro')) openSettings(false);
 });
@@ -1965,6 +2171,7 @@ document.addEventListener('keydown', (ev) => {
   endIntro();
   // Never let the embedded browser do its own thing (reload, find bar, print...).
   if (k === 'F5' || k === 'F3' || k === 'F7' || (ctrl && 'rRpPgGjJuU'.includes(k))) ev.preventDefault();
+  if (seer.open && !modalClose) { seerKey(ev); return; } // the Seer editor gets the keyboard while it is open
   if (k === 'Escape') {
     if (!$('#ctx').hidden) return hideMenu();
     if (modalClose) return modalClose();

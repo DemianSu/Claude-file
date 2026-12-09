@@ -46,6 +46,8 @@ Needs Windows 10/11 with the WebView2 runtime (already part of Windows 11).
 
 - Tabs, breadcrumbs and typed paths, back/forward/up, Details / List / Grid views, sorting,
   instant filter-as-you-type and subfolder search, preview pane.
+- **One file type only**: type `.exe`, `*.py` or `ext:png` in the filter box, or pick a type from the
+  list next to it. Press Enter to search every subfolder for that type.
 - Open, rename, copy / cut / paste, new folder, properties. Delete goes to the Recycle Bin.
 - **Settings** (top right, or Ctrl+,): colors and saved themes, any installed font, text size,
   lots of switches, custom icons from PNG files (all folders, a file type, or one folder),
@@ -55,6 +57,10 @@ Needs Windows 10/11 with the WebView2 runtime (already part of Windows 11).
 
 ### Right-click menu extras
 
+- **See with Claude File Seer** on any file: a built-in text editor in your theme. Save (Ctrl+S),
+  Copy, Undo / Redo, Find (Ctrl+F, Enter / F3 = next) and Replace all, word wrap, text size, and
+  line / column info. Exit (Esc) asks before throwing away unsaved changes. Windows line endings
+  are kept. Files that aren't text, read-only files and files over 8 MB open read-only.
 - **Run program** on .exe, .bat, .cmd, .msi, .py and .jar files. Python scripts run in a terminal
   window that stays open; double-clicking a .py does the same.
 - **Extract folder…** on archives, optionally with WinRAR or 7-Zip.
@@ -79,7 +85,7 @@ All of these are off by default and ask before switching on.
 
 ## Versions and updates
 
-- This is **version 1.3**. Every installation has a `manifest.json` next to the program. It records
+- This is **version 1.4**. Every installation has a `manifest.json` next to the program. It records
   the version, your on/off settings, your themes, and `tutorial` - `true` on a fresh install, switched
   to `false` the moment you finish the first-run tutorial.
 - When the app starts it asks GitHub for the newest version number (`version.json` in this

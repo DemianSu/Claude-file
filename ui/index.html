@@ -52,8 +52,23 @@
   </div>
   <div id="filterBox">
     <svg><use href="#i-search"/></svg>
-    <input id="filter" placeholder="Filter this folder… (Enter = search subfolders)" spellcheck="false" autocomplete="off">
+    <input id="filter" placeholder="Filter… (.exe = only that type · Enter = subfolders)" spellcheck="false" autocomplete="off">
     <button id="filterClear" title="Clear">×</button>
+    <select id="typeFilter" title="Show only one file type">
+      <option value="">All types</option>
+      <option value="exe">.exe</option>
+      <option value="py">.py</option>
+      <option value="txt">.txt</option>
+      <option value="pdf">.pdf</option>
+      <option value="png">.png</option>
+      <option value="jpg">.jpg</option>
+      <option value="mp4">.mp4</option>
+      <option value="mp3">.mp3</option>
+      <option value="zip">.zip</option>
+      <option value="js">.js</option>
+      <option value="json">.json</option>
+      <option value="other">Other…</option>
+    </select>
   </div>
   <div id="modButtons"></div>
   <button class="tb" id="btnNewFolder" title="New folder (Ctrl+Shift+N)"><svg><use href="#i-newfolder"/></svg></button>
@@ -136,6 +151,36 @@
     }
   })();
 </script>
+<div id="seer" hidden>
+  <div class="seer-win" role="dialog" aria-label="Claude File Seer">
+    <div class="seer-title">
+      <svg class="seer-ic"><use href="#i-doc"/></svg>
+      <div class="seer-name"><b id="seerName"></b><small id="seerPath"></small></div>
+      <span id="seerDirty" title="Unsaved changes" hidden>●</span>
+      <span class="seer-brand">Claude File Seer</span>
+    </div>
+    <div class="seer-tools">
+      <button class="btn primary" id="seerSave" title="Save (Ctrl+S)">Save</button>
+      <button class="btn" id="seerCopy" title="Copy the selection - or everything if nothing is selected">Copy</button>
+      <span class="seer-sep"></span>
+      <button class="btn" id="seerUndo" title="Undo (Ctrl+Z)">Undo</button>
+      <button class="btn" id="seerRedo" title="Redo (Ctrl+Y)">Redo</button>
+      <span class="seer-sep"></span>
+      <input id="seerFind" placeholder="Find… (Enter / F3 = next)" spellcheck="false" autocomplete="off">
+      <input id="seerReplace" placeholder="Replace with…" spellcheck="false" autocomplete="off">
+      <button class="btn" id="seerReplaceAll" title="Replace every match">Replace all</button>
+      <span class="seer-sep"></span>
+      <button class="btn" id="seerWrap" title="Word wrap">Wrap</button>
+      <button class="btn" id="seerSmaller" title="Smaller text">A−</button>
+      <button class="btn" id="seerBigger" title="Bigger text">A+</button>
+      <span class="seer-grow"></span>
+      <button class="btn" id="seerExit" title="Exit (Esc)">Exit</button>
+    </div>
+    <div id="seerNote"></div>
+    <textarea id="seerText" spellcheck="false" wrap="soft"></textarea>
+    <div class="seer-status"><span id="seerPos"></span><span id="seerInfo"></span></div>
+  </div>
+</div>
 <div id="ctx" hidden></div>
 <div id="modal" hidden></div>
 <div id="toasts"></div>

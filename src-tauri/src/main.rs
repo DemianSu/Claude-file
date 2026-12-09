@@ -209,6 +209,8 @@ async fn search_dir(path: String, query: String, req_id: u64, on_event: Channel<
     std::thread::spawn(move || {
         let t0 = Instant::now();
         let q = query.to_lowercase();
+        // A query like "*.exe", ".py" or "ext:png" searches for that file type only.
+        let want_ext = parse_ext_query(&q);
         let send = |entries: Vec<Entry>, done: bool, error: Option<String>| {
             on_event
                 .send(ListMsg { id: req_id, entries, done, error, ms: t0.elapsed().as_millis() as u64 })
@@ -236,7 +238,11 @@ async fn search_dir(path: String, query: String, req_id: u64, on_event: Channel<
                 if md.file_attributes() & ATTR_DIR != 0 && !is_link {
                     stack.push(item.path());
                 }
-                if name.to_lowercase().contains(&q) {
+                let hit = match &want_ext {
+                    Some(ext) => md.file_attributes() & ATTR_DIR == 0 && name.rsplit('.').next().map(|e| e.eq_ignore_ascii_case(ext)).unwrap_or(false) && name.contains('.'),
+                    None => name.to_lowercase().contains(&q),
+                };
+                if hit {
                     let mut e = entry_from(name, &md);
                     e.p = Some(item.path().to_string_lossy().into_owned());
                     batch.push(e);
@@ -505,6 +511,80 @@ async fn read_preview(path: String) -> Result<Preview, String> {
             return Err("Not a text file.".into());
         }
         Ok(Preview { text: String::from_utf8_lossy(&buf).into_owned(), truncated: md.file_size() as usize > n })
+    })
+    .await
+}
+
+/// "*.exe", ".py", "ext:png" -> Some("exe"/"py"/"png"); anything else -> None.
+fn parse_ext_query(q: &str) -> Option<String> {
+    let q = q.trim();
+    let rest = q.strip_prefix("*.").or_else(|| q.strip_prefix("ext:")).or_else(|| q.strip_prefix('.'))?;
+    if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric()) {
+        Some(rest.to_lowercase())
+    } else {
+        None
+    }
+}
+
+#[derive(Serialize)]
+struct TextFile {
+    text: String,
+    truncated: bool,
+    binary: bool,
+    readonly: bool,
+}
+
+const TEXT_MAX: u64 = 8 * 1024 * 1024; // the Seer editor opens files up to 8 MB
+
+/// Full text of a file, for the built-in editor ("Claude File Seer").
+#[tauri::command]
+async fn read_text(path: String) -> Result<TextFile, String> {
+    bg(5, move || {
+        let md = fs::symlink_metadata(&path).map_err(|e| nice_err(&e))?;
+        if md.file_attributes() & ATTR_DIR != 0 {
+            return Err("That's a folder, not a file.".into());
+        }
+        if md.file_attributes() & ATTR_CLOUD_ONLY != 0 {
+            return Err("This file is online-only. Open it in Claude File first so Windows downloads it, then try again.".into());
+        }
+        let truncated = md.file_size() > TEXT_MAX;
+        let take = md.file_size().min(TEXT_MAX) as usize;
+        let mut buf = vec![0u8; take];
+        let mut f = fs::File::open(&path).map_err(|e| nice_err(&e))?;
+        let mut n = 0;
+        while n < take {
+            match f.read(&mut buf[n..]) {
+                Ok(0) => break,
+                Ok(k) => n += k,
+                Err(e) => return Err(nice_err(&e)),
+            }
+        }
+        buf.truncate(n);
+        let binary = buf.iter().take(8192).any(|&b| b == 0);
+        let readonly = md.permissions().readonly();
+        Ok(TextFile { text: String::from_utf8_lossy(&buf).into_owned(), truncated, binary, readonly })
+    })
+    .await
+}
+
+/// Save edited text back to a file (atomic: write a temp file, then replace).
+#[tauri::command]
+async fn write_text(path: String, content: String) -> Result<(), String> {
+    work(move || {
+        let p = Path::new(&path);
+        if p.is_dir() {
+            return Err("That's a folder, not a file.".into());
+        }
+        if content.len() as u64 > TEXT_MAX {
+            return Err("That's too large to save from the editor (over 8 MB).".into());
+        }
+        let dir = p.parent().ok_or("Can't save here.")?;
+        let tmp = dir.join(format!(".claudefile-save-{}.tmp", std::process::id()));
+        fs::write(&tmp, content.as_bytes()).map_err(|e| nice_err(&e))?;
+        fs::rename(&tmp, p).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            nice_err(&e)
+        })
     })
     .await
 }
@@ -1912,6 +1992,8 @@ fn main() {
             dir_size,
             path_kind,
             read_preview,
+            read_text,
+            write_text,
             open_path,
             run_program,
             linux_status,

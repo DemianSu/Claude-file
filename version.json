@@ -1,12 +1,11 @@
 {
     "name":  "Claude File",
-    "version":  "1.3",
+    "version":  "1.4",
     "notes":  [
-                  "New Uninstall app button at the bottom of Settings.",
-                  "It fully removes Claude File: the program, its shortcuts, and your settings, themes, icons and mods.",
-                  "The program and your settings go to the Recycle Bin, so a mistake can be undone."
+                  "Search for one file type only: type .exe or *.py in the filter box, or pick a type from the new list next to it (press Enter to search subfolders too).",
+                  "New: right-click any file \u003e See with Claude File Seer - a built-in text editor in your theme with Save, Copy, Undo/Redo, Find and Replace, word wrap and text size."
               ],
     "download":  "https://raw.githubusercontent.com/DemianSu/Claude-file/main/dist/ClaudeFile.exe",
-    "size":  11232256,
-    "sha256":  "30b124307a698236674461c43241427f8a4febe8ab5b922b24c0ce09c31e9cdd"
+    "size":  11251712,
+    "sha256":  "0a1ae8a5ff10d46d958379c59bcad4b413e248f6cb3bbd278c381b44aaf09b4d"
 }
