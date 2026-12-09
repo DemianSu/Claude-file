@@ -8,3 +8,6 @@ src-tauri/.cargo/
 
 # this PC's own install manifest (each installation writes its own)
 /manifest.json
+
+# programs set aside for attaching to GitHub releases
+/release-files/
