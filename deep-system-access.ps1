@@ -5,8 +5,8 @@
 #   irm https://raw.githubusercontent.com/DemianSu/Claude-file/full-system/deep-system-access.ps1 | iex
 #
 # WARNING: the full-system edition asks Windows for administrator permission every
-# time it starts, keeps every Dangerous setting on with no switches, and never
-# updates. It can break your PC. Only run this if you know exactly what you want.
+# time it starts, keeps every Dangerous setting on with no switches, and updates
+# from its own full-system channel. It can break your PC. Only run this if you know exactly what you want.
 param(
     [string]$Setup = 'https://raw.githubusercontent.com/DemianSu/Claude-file/main/dist/ClaudeFileSetup.exe',
     [string]$InstallDir,
