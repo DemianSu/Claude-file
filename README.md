@@ -64,7 +64,7 @@ Needs Windows 10/11 with the WebView2 runtime (already part of Windows 11).
 
 ### Settings > Dangerous
 
-All three are off by default and ask before switching on.
+All of these are off by default and ask before switching on.
 
 - **Linux apps support** - experimental; runs Linux programs and .sh scripts through WSL.
 - **See secret system files** - shows files Windows hides for itself (desktop.ini...), see-through and striped.
@@ -72,10 +72,13 @@ All three are off by default and ask before switching on.
   app restarts as administrator: everything is shown, plus hidden boot/recovery volumes and the
   Linux system files. A red bar stays at the top with a "Leave deep access" button. It ends when
   you close the app. Script mods are paused while it is on. **This can break your PC.**
+- **Keep deep system access on** - with this on, once deep system access has been turned on it comes
+  back at every start (Windows still asks for administrator permission each time) until you switch
+  it off. The choice is remembered in the install manifest (`deepAccess`).
 
 ## Versions and updates
 
-- This is **version 1.1**. Every installation has a `manifest.json` next to the program. It records
+- This is **version 1.2**. Every installation has a `manifest.json` next to the program. It records
   the version, your on/off settings, your themes, and `tutorial` - `true` on a fresh install, switched
   to `false` the moment you finish the first-run tutorial.
 - When the app starts it asks GitHub for the newest version number (`version.json` in this

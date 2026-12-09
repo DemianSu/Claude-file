@@ -1,12 +1,12 @@
 {
     "name":  "Claude File",
-    "version":  "1.1",
+    "version":  "1.2",
     "notes":  [
-                  "The install manifest now records your on/off settings, your themes and whether the tutorial is still to come.",
-                  "Finishing the first-run tutorial marks it done in the manifest straight away.",
-                  "A fresh install always shows the tutorial once."
+                  "New switch in Settings \u003e Dangerous: Keep deep system access on.",
+                  "When it is on and you turn on deep system access, it comes back at every start until you switch it off (Windows still asks for permission each time).",
+                  "The choice is remembered in the install manifest."
               ],
     "download":  "https://raw.githubusercontent.com/DemianSu/Claude-file/main/dist/ClaudeFile.exe",
-    "size":  10947072,
-    "sha256":  "25aa540ae9ffad2bc8aef62b2a4318490cce8b16defccffc045ece3cdb629261"
+    "size":  11143168,
+    "sha256":  "f9da132714e1e0650b1845014e626898466ef83d5c4a18f105e7cb85fc360522"
 }

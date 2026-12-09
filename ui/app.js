@@ -46,6 +46,7 @@ const DEFAULTS = {
   showSystem: false,
   tutorialDone: false,
   autoUpdate: true,
+  keepDeep: false,
   zebra: false,
   animations: true,
   fontSize: 13,
@@ -280,9 +281,13 @@ const saveSettings = debounce(() => {
   syncManifest();
 }, 250);
 /** Mirrors the on/off settings, themes and tutorial state into manifest.json next to the program. */
-function syncManifest() {
+function manifestOnOff() {
   const onOff = {};
   for (const [k, v] of Object.entries(S)) if (typeof v === 'boolean' && k !== 'tutorialDone') onOff[k] = v;
+  return onOff;
+}
+function syncManifest() {
+  const onOff = manifestOnOff();
   invoke('update_manifest', { patch: {
     tutorial: !S.tutorialDone, // true = the first-run tutorial has not been finished yet
     settings: onOff,
@@ -719,6 +724,7 @@ async function loadDeep() {
 async function leaveDeep() {
   try {
     await invoke('save_settings', { json: JSON.stringify(S, null, 1) });
+    await invoke('update_manifest', { patch: { deepAccess: false } }); // otherwise "keep deep access on" would bring it straight back
     await invoke('leave_deep');
     await invoke('exit_app');
   } catch (e) { fail(e); }
@@ -733,9 +739,12 @@ async function enterDeep() {
   const t = toast('Waiting for Windows administrator permission…', { sticky: true });
   try {
     await invoke('save_settings', { json: JSON.stringify(S, null, 1) });
+    // With "Keep deep system access on", the manifest remembers it for every later start.
+    await invoke('update_manifest', { patch: { deepAccess: !!S.keepDeep, settings: { ...manifestOnOff() } } });
     await invoke('relaunch_admin');
     await invoke('exit_app');
   } catch (e) {
+    invoke('update_manifest', { patch: { deepAccess: false } }).catch(() => {});
     t.close();
     toast(`${e} Deep system access stays off.`, { err: true });
   }
@@ -1659,7 +1668,8 @@ function buildSettings() {
       <p class="note">Off by default. Each one asks you first before it switches on.</p>
       <div class="row"><div class="lbl">Linux apps support<small>Experimental. Runs Linux programs and .sh scripts through WSL (the Linux system inside Windows). Adds “Run in Linux” to the right-click menu.</small></div>${sw('data-danger', 'linux', S.linux)}</div>
       <div class="row"><div class="lbl">See secret system files<small>Shows the files Windows hides for its own use, such as desktop.ini. They appear see-through and striped with a “system” tag.</small></div>${sw('data-danger', 'showSystem', S.showSystem)}</div>
-      <div class="row"><div class="lbl">Deep system access<small>The most dangerous one. Restarts Claude File as administrator (Windows asks for permission) and turns it into a full system file manager, like a root explorer on Android: every hidden and system file, hidden boot and recovery drives outside the normal Windows area, and the Linux system files. It switches itself off when you close the app.${state.deep ? ' Script mods are paused while it is on.' : ''}</small></div>${sw('data-deep', 'deep', state.deep)}</div>
+      <div class="row"><div class="lbl">Deep system access<small>The most dangerous one. Restarts Claude File as administrator (Windows asks for permission) and turns it into a full system file manager, like a root explorer on Android: every hidden and system file, hidden boot and recovery drives outside the normal Windows area, and the Linux system files. It switches itself off when you close the app, unless the switch below is on.${state.deep ? ' Script mods are paused while it is on.' : ''}</small></div>${sw('data-deep', 'deep', state.deep)}</div>
+      <div class="row"><div class="lbl">Keep deep system access on<small>Once deep system access has been turned on, it comes back every time you open Claude File - Windows asks for administrator permission at each start - until you switch this off. Remembered in the install manifest.</small></div>${sw('data-danger', 'keepDeep', S.keepDeep)}</div>
     </div>
     <h3>Reset</h3>
     <div class="row"><div class="lbl">Put everything back<small>Colors, toggles, icons, mods and pinned folders return to how they were on first start</small></div><button class="btn danger" data-act="reset">Reset all settings</button></div>
@@ -1690,11 +1700,18 @@ sBody.addEventListener('click', async (ev) => {
     if (!S[k]) {
       const yes = k === 'linux'
         ? await confirmDlg('Linux apps support', 'This is not official, is not tested and is experimental. Are you sure you want to continue?', 'Yes', true, 'No')
+        : k === 'keepDeep'
+        ? await confirmDlg('Keep deep system access on', 'With this on, once you turn on deep system access it comes back EVERY time you open Claude File, until you switch it off here. Windows will ask for administrator permission at each start. This is dangerous: the app will always run with full power over this PC. Turn it on?', 'Yes', true, 'No', 3)
         : await confirmDlg('See secret system files', "Turn this on? This may be dangerous and may break your PC if you don't know what you are doing.", 'Yes', true, 'No');
       if (!yes) { buildSettings(); return; }
       S[k] = true;
       if (k === 'linux') invoke('linux_status').then((name) => toast(`Linux apps support is on (using ${name}).`), (e) => toast(`Linux apps support is on, but it can't run anything yet: ${e}`, { err: true }));
     } else S[k] = false;
+    if (k === 'keepDeep') {
+      // on while already in deep mode: remember it from now on; off: stop coming back (this session stays as it is)
+      invoke('update_manifest', { patch: { deepAccess: S.keepDeep && state.deep } }).catch(() => {});
+      if (!S.keepDeep && state.deep) toast('Deep system access will end when you close the app.');
+    }
     applySettings();
     saveSettings();
     buildSettings();
@@ -2020,5 +2037,6 @@ async function init() {
   invoke('app_info').then((a) => { state.app = a; }).catch(() => {});
   if (S.autoUpdate && !window.__CF_DEEP__) setTimeout(() => checkForUpdate(false), 2500);
   if (warn) toast(warn, { err: true });
+  if (window.__CF_DEEP_REFUSED__) toast("Deep system access is set to stay on, but Windows didn't give administrator permission this time, so Claude File started normally. To stop being asked, switch off “Keep deep system access on” in Settings > Dangerous.", { err: true });
 }
 init().catch((e) => { document.body.insertAdjacentHTML('beforeend', `<div class="toast err" style="position:fixed;left:20px;top:20px;z-index:999">Claude File couldn't start: ${esc(e)}</div>`); });

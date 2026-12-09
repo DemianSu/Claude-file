@@ -1587,31 +1587,32 @@ async fn deep_info() -> Result<DeepInfo, String> {
 /// if the person says no (or can't), this returns an error and nothing changes.
 #[tauri::command]
 async fn relaunch_admin() -> Result<(), String> {
-    work(|| {
-        use windows::core::{w, HSTRING, PCWSTR};
-        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        if is_elevated() {
-            return Ok(());
-        }
-        let exe = std::env::current_exe().map_err(|e| nice_err(&e))?;
-        let data = app_dir().to_string_lossy().into_owned();
-        if data.contains('"') {
-            return Err("The settings folder path can't be passed on safely.".into());
-        }
-        let params = HSTRING::from(format!("--deep --appdata \"{data}\""));
-        let code = unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            ShellExecuteW(None, w!("runas"), &HSTRING::from(exe.as_os_str()), &params, PCWSTR::null(), SW_SHOWNORMAL).0 as isize
-        };
-        if code > 32 {
-            Ok(())
-        } else {
-            Err("Windows didn't give administrator permission.".into())
-        }
-    })
-    .await
+    work(relaunch_elevated).await
+}
+
+fn relaunch_elevated() -> Result<(), String> {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    if is_elevated() {
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(|e| nice_err(&e))?;
+    let data = app_dir().to_string_lossy().into_owned();
+    if data.contains('"') {
+        return Err("The settings folder path can't be passed on safely.".into());
+    }
+    let params = HSTRING::from(format!("--deep --appdata \"{data}\""));
+    let code = unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        ShellExecuteW(None, w!("runas"), &HSTRING::from(exe.as_os_str()), &params, PCWSTR::null(), SW_SHOWNORMAL).0 as isize
+    };
+    if code > 32 {
+        Ok(())
+    } else {
+        Err("Windows didn't give administrator permission.".into())
+    }
 }
 
 /// Leave deep access: start a normal (non-administrator) copy through the desktop shell.
@@ -1732,14 +1733,29 @@ fn main() {
         // give the copy that started us a moment to close
         std::thread::sleep(Duration::from_millis(900));
     }
+    // "Keep deep system access on": the manifest remembers that deep access was
+    // switched on, so a normal start asks Windows for administrator permission
+    // again straight away. Windows still asks every time - that prompt can't and
+    // shouldn't be skipped. If it is refused, the app simply starts normally.
+    let mut deep_refused = false;
+    if !deep && args.is_empty() {
+        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+            let m = read_manifest_at(&dir);
+            let kept = m.get("deepAccess").and_then(|v| v.as_bool()) == Some(true)
+                && m.get("settings").and_then(|s| s.get("keepDeep")).and_then(|v| v.as_bool()) == Some(true);
+            if kept {
+                match relaunch_elevated() {
+                    Ok(()) => std::process::exit(0),
+                    Err(_) => deep_refused = true,
+                }
+            }
+        }
+    }
     let mut builder = tauri::Builder::default();
-    if deep {
-        // Tell the window before it draws anything, so it opens on the deep-access warning.
-        builder = builder.plugin(
-            tauri::plugin::Builder::<tauri::Wry>::new("cfdeep")
-                .js_init_script("window.__CF_DEEP__ = true;".to_string())
-                .build(),
-        );
+    if deep || deep_refused {
+        // Tell the window before it draws anything (deep: it opens on the deep-access warning).
+        let script = if deep { "window.__CF_DEEP__ = true;" } else { "window.__CF_DEEP_REFUSED__ = true;" };
+        builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("cfdeep").js_init_script(script.to_string()).build());
     }
     builder
         .register_asynchronous_uri_scheme_protocol("cf", |_ctx, request, responder| {
