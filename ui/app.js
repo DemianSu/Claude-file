@@ -313,7 +313,7 @@ function lum(hex) {
 }
 let rowH = 30;
 function applySettings() {
-  if (state.fullSystem) { S.linux = true; S.showSystem = true; S.keepDeep = true; S.autoUpdate = false; } // full system edition: always on, no updates
+  if (state.fullSystem) { S.linux = true; S.showSystem = true; S.keepDeep = true; S.autoUpdate = true; } // full system edition: dangerous settings always on; updates from the full system channel
   const r = document.documentElement;
   r.style.setProperty('--bg', S.theme.bg);
   r.style.setProperty('--text', S.theme.text);
@@ -371,15 +371,19 @@ introEl.addEventListener('mousedown', (ev) => { if (!deepIntroShowing() || ev.ta
 // ------------------------------------------------------------------ version & updates
 // The newest version is announced in version.json in the GitHub repository.
 const UPDATE_URL = 'https://raw.githubusercontent.com/DemianSu/Claude-file/main/version.json';
+// The full system edition updates from its own channel (the full-system branch), never the normal one.
+const UPDATE_URL_FULL = 'https://raw.githubusercontent.com/DemianSu/Claude-file/full-system/version.json';
+const updateChannel = () => (state.fullSystem ? UPDATE_URL_FULL : UPDATE_URL);
 const vparts = (v) => String(v).split('.').map((n) => parseInt(n, 10) || 0);
 function isNewer(a, b) {
   const x = vparts(a), y = vparts(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
   return false;
 }
-async function checkForUpdate(manual = false, url = UPDATE_URL) {
-  if (state.fullSystem) { if (manual) toast('Updates are turned off in the full system edition.'); return; }
-  if (state.deep) { if (manual) toast('Updates are paused during deep system access.'); return; }
+async function checkForUpdate(manual = false, url = updateChannel()) {
+  // The full system edition updates (from its own channel) even while in deep access;
+  // the normal edition pauses update checks during deep access.
+  if (state.deep && !state.fullSystem) { if (manual) toast('Updates are paused during deep system access.'); return; }
   try {
     if (!state.app) state.app = await within(invoke('app_info'), 4000);
     const r = await within(fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' }), 9000);
@@ -720,11 +724,14 @@ async function loadDeep() {
     state.deepInfo = await within(invoke('deep_info'), 12000);
     state.deep = !!state.deepInfo.elevated;
   } catch (e) { state.deep = false; }
-  document.body.classList.toggle('deep', state.deep);
+  // The full system edition is always deep: it shows no red warning bar (deep browsing still works).
+  document.body.classList.toggle('deep', state.deep && !state.fullSystem);
   if (state.deep) {
-    const extra = (state.deepInfo.rights || []).includes('read') ? ', including folders locked to administrators' : '';
-    $('#deepbar').innerHTML = `<span>⚠ ${state.fullSystem ? 'FULL SYSTEM - ' : ''}DEEP SYSTEM ACCESS is on - Claude File is running as administrator and shows everything${extra}. Changes here can break Windows.</span><button class="btn" id="deepOff">Leave deep access</button>`;
-    $('#deepOff').onclick = leaveDeep;
+    if (!state.fullSystem) {
+      const extra = (state.deepInfo.rights || []).includes('read') ? ', including folders locked to administrators' : '';
+      $('#deepbar').innerHTML = `<span>⚠ DEEP SYSTEM ACCESS is on - Claude File is running as administrator and shows everything${extra}. Changes here can break Windows.</span><button class="btn" id="deepOff">Leave deep access</button>`;
+      $('#deepOff').onclick = leaveDeep;
+    }
     applyMods();
     renderAll();
     for (const t of state.tabs) if (t.path === HOME && !t.search) { t.entries = homeEntries(); if (t === cur()) viewChanged(t); }
@@ -1673,8 +1680,8 @@ function buildSettings() {
     <div class="row"><div class="lbl">Your own CSS tweak<small>Applied instantly as you type</small></div></div>
     <textarea id="cssIn" spellcheck="false" placeholder="/* example */&#10;.item .nm { letter-spacing: .3px; }"></textarea>
     <h3>About &amp; updates</h3>
-    <div class="row"><div class="lbl">Claude File version ${esc(state.app ? state.app.version : '…')}<small>${esc(state.app ? state.app.folder : '')}</small></div>${state.fullSystem ? '<span class="lockon">Full system edition</span>' : '<button class="btn" data-act="checkUpdate">Check for updates</button>'}</div>
-    ${state.fullSystem ? '<p class="note">Updates are turned off in the full system edition.</p>' : `<div class="row"><div class="lbl">Look for updates when the app starts<small>Asks GitHub for the newest version number. Nothing about you or your files is sent.</small></div>${sw('data-toggle', 'autoUpdate', S.autoUpdate)}</div>`}
+    <div class="row"><div class="lbl">Claude File version ${esc(state.app ? state.app.version : '…')}${state.fullSystem ? ' <span class="lockon">Full system</span>' : ''}<small>${esc(state.app ? state.app.folder : '')}</small></div><button class="btn" data-act="checkUpdate">Check for updates</button></div>
+    ${state.fullSystem ? '<p class="note">Updates come from the full system channel, separate from the normal app. The check runs each start and cannot be switched off.</p>' : `<div class="row"><div class="lbl">Look for updates when the app starts<small>Asks GitHub for the newest version number. Nothing about you or your files is sent.</small></div>${sw('data-toggle', 'autoUpdate', S.autoUpdate)}</div>`}
     <div class="dangerbox">
       <h3>⚠ Dangerous</h3>
       <p class="note">${state.fullSystem ? '<b>Full system edition:</b> all of these are always on and cannot be switched off. Windows asks for administrator permission each time the app starts.' : 'Off by default. Each one asks you first before it switches on.'}</p>
@@ -2063,7 +2070,7 @@ async function init() {
   loadDeep();
   maybeFirstRunTour();
   invoke('app_info').then((a) => { state.app = a; }).catch(() => {});
-  if (S.autoUpdate && !window.__CF_DEEP__) setTimeout(() => checkForUpdate(false), 2500);
+  if (state.fullSystem || (S.autoUpdate && !window.__CF_DEEP__)) setTimeout(() => checkForUpdate(false), 2500);
   if (warn) toast(warn, { err: true });
   if (window.__CF_DEEP_REFUSED__ && state.fullSystem) toast("Full system edition: Windows didn't give administrator permission this time, so Claude File started without deep system access. It will ask again next time.", { err: true });
   else if (window.__CF_DEEP_REFUSED__) toast("Deep system access is set to stay on, but Windows didn't give administrator permission this time, so Claude File started normally. To stop being asked, switch off “Keep deep system access on” in Settings > Dangerous.", { err: true });
