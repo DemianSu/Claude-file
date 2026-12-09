@@ -23,8 +23,9 @@ as it happens. You can choose whether to get a desktop shortcut. When it is done
 window offers to run Claude File. It installs for your user only - no administrator rights needed -
 into `%LOCALAPPDATA%\Programs\Claude File`. The first time the app opens it shows a short tour.
 
-To remove it, paste this into PowerShell. It removes the app, its shortcuts and your settings, and
-everything goes to the Recycle Bin:
+To remove it, use **Settings > Uninstall app** (at the very bottom of Settings), or paste this into
+PowerShell. Either way it removes the app, its shortcuts and your settings, and the program and
+settings go to the Recycle Bin:
 
 ```powershell
 irm https://raw.githubusercontent.com/DemianSu/Claude-file/main/uninstall.ps1 | iex
@@ -78,7 +79,7 @@ All of these are off by default and ask before switching on.
 
 ## Versions and updates
 
-- This is **version 1.2**. Every installation has a `manifest.json` next to the program. It records
+- This is **version 1.3**. Every installation has a `manifest.json` next to the program. It records
   the version, your on/off settings, your themes, and `tutorial` - `true` on a fresh install, switched
   to `false` the moment you finish the first-run tutorial.
 - When the app starts it asks GitHub for the newest version number (`version.json` in this

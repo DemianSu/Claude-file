@@ -1442,6 +1442,121 @@ async fn apply_update(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     .await
 }
 
+// ---------------------------------------------------------------- uninstall
+// A running program can't delete itself, so the app copies itself to the temp
+// folder and starts that copy in "--uninstall" mode; the copy waits for the app
+// to close and then removes it.
+
+#[tauri::command]
+async fn uninstall_app() -> Result<(), String> {
+    work(|| {
+        if is_elevated() {
+            return Err("Leave deep system access first, then uninstall.".into());
+        }
+        let exe = std::env::current_exe().map_err(|e| nice_err(&e))?;
+        let dir = install_dir()?;
+        let helper = std::env::temp_dir().join("ClaudeFileUninstall.exe");
+        fs::copy(&exe, &helper).map_err(|e| format!("Couldn't prepare the uninstaller: {}", nice_err(&e)))?;
+        std::process::Command::new(&helper)
+            .arg("--uninstall")
+            .arg(&dir)
+            .arg(app_dir())
+            .current_dir(std::env::temp_dir())
+            .spawn()
+            .map_err(|e| format!("Couldn't start the uninstaller: {}", nice_err(&e)))?;
+        Ok(())
+    })
+    .await
+}
+
+/// Where a shortcut (.lnk) points to.
+fn lnk_target(lnk: &Path) -> Option<PathBuf> {
+    use windows::core::{Interface, HSTRING};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        file.Load(&HSTRING::from(lnk.as_os_str()), STGM_READ).ok()?;
+        let mut buf = [0u16; 520];
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+        (len > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+    }
+}
+
+/// The "--uninstall <install folder> <settings folder>" mode. Only ever removes
+/// Claude File's own files - never a whole folder it merely happened to be run from.
+fn run_uninstall(args: &[String]) -> i32 {
+    let (Some(dir), Some(settings)) = (args.get(1).map(PathBuf::from), args.get(2).map(PathBuf::from)) else { return 2 };
+    let quiet = std::env::var_os("CF_UNINSTALL_QUIET").is_some();
+    let exe = dir.join("Claude File.exe");
+    let same = |a: &Path, b: &Path| a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase();
+
+    // 1. the program itself (wait for the app to close - its file is locked until then)
+    let mut removed_app = !exe.exists();
+    for _ in 0..80 {
+        if removed_app {
+            break;
+        }
+        if trash::delete(&exe).is_ok() || fs::remove_file(&exe).is_ok() {
+            removed_app = true;
+        } else {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+    // 2. its own side files, then the folder - but only if nothing else is left in it
+    for name in ["manifest.json", "Claude File.old", "Claude File.new"] {
+        let _ = fs::remove_file(dir.join(name));
+    }
+    let _ = fs::remove_dir(&dir);
+
+    // 3. shortcuts, only the ones that point at this copy
+    let mut shortcuts = 0;
+    let places = [dirs::desktop_dir(), dirs::config_dir().map(|c| c.join("Microsoft\\Windows\\Start Menu\\Programs"))];
+    for lnk in places.into_iter().flatten().map(|p| p.join("Claude File.lnk")) {
+        if lnk.exists() && lnk_target(&lnk).map(|t| same(&t, &exe)).unwrap_or(false) && fs::remove_file(&lnk).is_ok() {
+            shortcuts += 1;
+        }
+    }
+
+    // 4. settings, themes, icons and mods -> Recycle Bin (so a mistake can be undone)
+    let mut removed_settings = false;
+    if settings.file_name().map(|n| n == "ClaudeFile").unwrap_or(false) && settings.is_dir() {
+        removed_settings = trash::delete(&settings).is_ok();
+    }
+    // 5. the window's cache
+    if let Some(cache) = dirs::data_local_dir().map(|d| d.join("com.claudefile.app")) {
+        let _ = fs::remove_dir_all(cache);
+    }
+
+    if !quiet {
+        use windows::core::HSTRING;
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK};
+        let text = if removed_app {
+            format!(
+                "Claude File has been uninstalled.\n\nRemoved: the app, {shortcuts} shortcut(s){}.\nThe app and your settings are in the Recycle Bin if you change your mind.\n\nTo install it again, paste this into PowerShell:\nirm https://raw.githubusercontent.com/DemianSu/Claude-file/main/install.ps1 | iex",
+                if removed_settings { ", and your settings, themes, icons and mods" } else { "" }
+            )
+        } else {
+            "Claude File could not be fully removed because the program was still open.\nClose every Claude File window and try again.".to_string()
+        };
+        unsafe {
+            MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("Claude File"), MB_OK | if removed_app { MB_ICONINFORMATION } else { MB_ICONWARNING });
+        }
+    }
+    // 6. finally, this temporary uninstaller copy removes itself a moment after it closes
+    if let Ok(me) = std::env::current_exe() {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd.exe")
+            .raw_arg(format!("/c ping -n 4 127.0.0.1 >nul & del /f /q \"{}\"", me.display()))
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+    if removed_app { 0 } else { 1 }
+}
+
 // ---------------------------------------------------------------- deep system access
 // "Deep" = the app restarted as administrator (through Windows' own permission
 // prompt, which only the person at the PC can approve). It then also lists the
@@ -1698,6 +1813,9 @@ fn main() {
     if matches!(args.first().map(String::as_str), Some("--shellmenu") | Some("--shellinvoke")) {
         std::process::exit(shellmenu::run_helper(&args));
     }
+    if args.first().map(String::as_str) == Some("--uninstall") {
+        std::process::exit(run_uninstall(&args));
+    }
     // Keep the install manifest true, and clear what an update left behind.
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
         write_install_manifest(&dir, &app_version());
@@ -1790,6 +1908,7 @@ fn main() {
             list_mods,
             list_fonts,
             app_info,
+            uninstall_app,
             read_manifest,
             update_manifest,
             apply_update,

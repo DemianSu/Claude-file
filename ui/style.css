@@ -202,6 +202,7 @@ body.deep #tabs { box-shadow: inset 0 3px 0 #e5484d; }
 .dlg.dangerdlg .acts { justify-content: center; }
 .dlg.dangerdlg .btn { min-width: 110px; padding: 8px 14px; }
 .btn:disabled { opacity: .45; cursor: default; }
+#settingsBody h3.unh { color: #ff6b6f; }
 /* dangerous settings */
 .dangerbox { margin-top: 22px; padding: 2px 12px 8px; border: 1px solid color-mix(in srgb, #e5484d 60%, transparent); border-radius: 10px; background: color-mix(in srgb, #e5484d 8%, transparent); }
 #settingsBody .dangerbox h3 { color: #ff6b6f; margin-top: 12px; }

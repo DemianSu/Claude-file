@@ -1673,7 +1673,9 @@ function buildSettings() {
     </div>
     <h3>Reset</h3>
     <div class="row"><div class="lbl">Put everything back<small>Colors, toggles, icons, mods and pinned folders return to how they were on first start</small></div><button class="btn danger" data-act="reset">Reset all settings</button></div>
-    <p class="note">Shortcuts: Alt+←/→ back/forward · Alt+↑ up · Ctrl+T/W tabs · Ctrl+L path · Ctrl+F filter · F2 rename · Del delete · Ctrl+C/X/V · Ctrl+Shift+N new folder · F5 refresh · Alt+Enter properties · Ctrl+, settings</p>`;
+    <p class="note">Shortcuts: Alt+←/→ back/forward · Alt+↑ up · Ctrl+T/W tabs · Ctrl+L path · Ctrl+F filter · F2 rename · Del delete · Ctrl+C/X/V · Ctrl+Shift+N new folder · F5 refresh · Alt+Enter properties · Ctrl+, settings</p>
+    <h3 class="unh">Uninstall</h3>
+    <div class="row"><div class="lbl">Remove Claude File from this PC<small>Fully uninstalls the app: the program, its shortcuts, and all your settings, themes, icons and mods. The app closes straight away.</small></div><button class="btn danger" data-act="uninstall">Uninstall app</button></div>`;
   $('#cssIn').value = S.customCss;
   armImages(body);
   body.scrollTop = keep;
@@ -1752,6 +1754,15 @@ sBody.addEventListener('click', async (ev) => {
       break;
     case 'openMods': try { go(await invoke('mods_dir')); openSettings(false); } catch (e) { fail(e); } break;
     case 'reloadMods': await loadMods(); toast('Mods reloaded.'); break;
+    case 'uninstall':
+      if (state.deep) { toast('Leave deep system access first, then uninstall.', { err: true }); break; }
+      if (await confirmDlg('Uninstall Claude File?', 'This fully removes Claude File from this PC: the program, its shortcuts, and all your settings, themes, icons and mods. The app will close now. (The program and your settings go to the Recycle Bin, in case you change your mind.)', 'Uninstall', true, 'Cancel', 3)) {
+        try {
+          await invoke('uninstall_app');
+          await invoke('exit_app');
+        } catch (e) { fail(e); }
+      }
+      break;
     case 'reset':
       if (await confirmDlg('Reset all settings?', 'Colors, toggles, custom icons, mods and pinned folders go back to their defaults. Your files are not touched.', 'Reset', true)) {
         S = structuredClone(DEFAULTS);
