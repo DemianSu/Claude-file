@@ -23,7 +23,12 @@ as it happens. You can choose whether to get a desktop shortcut. When it is done
 window offers to run Claude File. It installs for your user only - no administrator rights needed -
 into `%LOCALAPPDATA%\Programs\Claude File`. The first time the app opens it shows a short tour.
 
-To remove it: delete that folder, the "Claude File" shortcuts, and `%APPDATA%\ClaudeFile` (your settings).
+To remove it, paste this into PowerShell. It removes the app, its shortcuts and your settings, and
+everything goes to the Recycle Bin:
+
+```powershell
+irm https://raw.githubusercontent.com/DemianSu/Claude-file/main/uninstall.ps1 | iex
+```
 
 Needs Windows 10/11 with the WebView2 runtime (already part of Windows 11).
 
@@ -70,8 +75,9 @@ All three are off by default and ask before switching on.
 
 ## Versions and updates
 
-- This is **version 1.0**. Every installation has a `manifest.json` next to the program that says
-  which version it is (the installer writes it, and the app keeps it up to date).
+- This is **version 1.1**. Every installation has a `manifest.json` next to the program. It records
+  the version, your on/off settings, your themes, and `tutorial` - `true` on a fresh install, switched
+  to `false` the moment you finish the first-run tutorial.
 - When the app starts it asks GitHub for the newest version number (`version.json` in this
   repository). If there is a newer one, an "Update available" window appears above everything with
   **Update now** / **Later**. Updating downloads the new program, checks it against the published

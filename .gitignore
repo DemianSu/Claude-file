@@ -5,3 +5,6 @@ target/
 src-tauri/gen/
 src-tauri/.cargo/
 *.download
+
+# this PC's own install manifest (each installation writes its own)
+/manifest.json
