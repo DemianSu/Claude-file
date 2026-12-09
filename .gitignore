@@ -1,0 +1,7 @@
+# the local copy of the program (the published one lives in dist/)
+/Claude File.exe
+# build output and generated files
+target/
+src-tauri/gen/
+src-tauri/.cargo/
+*.download
