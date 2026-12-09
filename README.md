@@ -19,12 +19,7 @@ irm https://raw.githubusercontent.com/DemianSu/Claude-file/main/install.ps1 | ie
 ```
 
 The installer is a small window with the logo, a progress bar and a line that says what it is doing
-as it happens. It asks **Install Claude File** with two buttons:
-
-- **Normal** - the regular app (the newest version, with updates).
-- **Full system** - a separate 1.3 build where every Dangerous setting is always on and can't be
-  switched off, Windows is asked for administrator permission at every start, and it never updates.
-  **This can break your PC.** The logo turns into the yellow deep-access logo while it installs. You can choose whether to get a desktop shortcut. When it is done, an "App installed"
+as it happens. You can choose whether to get a desktop shortcut. When it is done, an "App installed"
 window offers to run Claude File. It installs for your user only - no administrator rights needed -
 into `%LOCALAPPDATA%\Programs\Claude File`. The first time the app opens it shows a short tour.
 

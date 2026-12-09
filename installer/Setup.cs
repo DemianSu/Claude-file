@@ -31,7 +31,7 @@ static class Program
 {
     static string Source = "https://raw.githubusercontent.com/DemianSu/Claude-file/main/dist/ClaudeFile.exe";
     // The full system edition is pinned to 1.3 - it never updates.
-    static string FullSource = "https://github.com/DemianSu/Claude-file/releases/download/v1.3-full-system/ClaudeFile-FullSystem.exe";
+    static string FullSource = "https://raw.githubusercontent.com/DemianSu/Claude-file/full-system/ClaudeFile-FullSystem.exe";
     const string FullVersion = "1.3";
     static string Src { get { return FullSystem ? FullSource : Source; } }
     static string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Claude File");
@@ -59,6 +59,7 @@ static class Program
     // Before installing: ask GitHub which version is current, just to show it under the name.
     static void LookUpVersion(Window w)
     {
+        if (FullSystem) return; // pinned version, already shown
         try
         {
             if (File.Exists(Src)) Version = ShortVersion(FileVersionInfo.GetVersionInfo(Src).ProductVersion);
@@ -181,16 +182,11 @@ static class Program
           <Border x:Name='Track' CornerRadius='4' Background='{track}'/>
           <Border x:Name='Fill' CornerRadius='4' Background='{accent}' HorizontalAlignment='Left' Width='0'/>
         </Grid>
-        <TextBlock x:Name='Status' Text=' ' FontSize='13' Foreground='{sub}' TextAlignment='Center' TextWrapping='Wrap' Margin='0,12,0,0' MinHeight='36'/>
+        <TextBlock x:Name='Status' Text='Ready to install.' FontSize='13' Foreground='{sub}' TextAlignment='Center' TextWrapping='Wrap' Margin='0,12,0,0' MinHeight='36'/>
         <CheckBox x:Name='DeskBox' IsChecked='True' HorizontalAlignment='Center' Margin='0,8,0,0'>Create a desktop shortcut</CheckBox>
-        <StackPanel x:Name='Buttons' HorizontalAlignment='Center' Margin='0,16,0,0'>
-          <TextBlock Text='Install Claude File' FontSize='17' FontWeight='SemiBold' Foreground='{fg}' HorizontalAlignment='Center'/>
-          <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' Margin='0,12,0,0'>
-            <Button x:Name='NormalBtn' Content='Normal' Style='{StaticResource Primary}' Width='140' Height='34' IsDefault='True' Margin='0,0,10,0'/>
-            <Button x:Name='FullBtn' Content='Full system' Style='{StaticResource Danger}'/>
-          </StackPanel>
-          <TextBlock Text='Full system: every Dangerous setting always on, administrator at every start, no updates.' FontSize='11.5' Foreground='{sub}' TextWrapping='Wrap' TextAlignment='Center' MaxWidth='300' Margin='0,8,0,0'/>
-          <Button x:Name='CancelBtn' Content='Cancel' Style='{StaticResource Link}' IsCancel='True' HorizontalAlignment='Center' Margin='0,6,0,0'/>
+        <StackPanel x:Name='Buttons' Orientation='Horizontal' HorizontalAlignment='Center' Margin='0,22,0,0'>
+          <Button x:Name='CancelBtn' Content='Cancel' Style='{StaticResource Plain}' IsCancel='True' Margin='0,0,10,0'/>
+          <Button x:Name='InstallBtn' Content='Install' Style='{StaticResource Primary}' IsDefault='True'/>
         </StackPanel>
       </StackPanel>
     </Grid>
@@ -364,7 +360,7 @@ static class Program
                 st.Text = "Install failed: " + msg;
                 st.Foreground = new SolidColorBrush(Color.FromRgb(0xE5, 0x48, 0x4D));
                 ((Border)w.FindName("Fill")).Width = 0;
-                ((Button)w.FindName(FullSystem ? "FullBtn" : "NormalBtn")).Content = "Try again";
+                ((Button)w.FindName("InstallBtn")).Content = "Try again";
                 ((Button)w.FindName("CancelBtn")).Content = "Close";
                 ((FrameworkElement)w.FindName("Buttons")).Visibility = Visibility.Visible;
             }));
@@ -398,23 +394,9 @@ static class Program
         bang.BeginAnimation(ScaleTransform.ScaleYProperty, b);
     }
 
-    static void Begin(Window w, bool full)
+    static void Begin(Window w)
     {
-        FullSystem = full;
-        if (full)
-        {
-            Version = FullVersion;
-            ShowVersion(w);
-            ShowFullLogo(w, true);
-        }
-        else
-        {
-            // back to the normal logo (e.g. "Try again" after a failed Full system install)
-            FrameworkElement normal = (FrameworkElement)w.FindName("NormalLogo"), deep = (FrameworkElement)w.FindName("DeepLogo");
-            normal.BeginAnimation(UIElement.OpacityProperty, null); deep.BeginAnimation(UIElement.OpacityProperty, null);
-            normal.Opacity = 1; deep.Opacity = 0;
-            ((Border)w.FindName("Fill")).Background = (Brush)new BrushConverter().ConvertFromString(Themed("{accent}"));
-        }
+        // The edition is fixed by how the installer was started (/fullsystem), not by a button.
         TextBlock st = (TextBlock)w.FindName("Status");
         CheckBox desk = (CheckBox)w.FindName("DeskBox");
         st.ClearValue(TextBlock.ForegroundProperty);
@@ -485,12 +467,12 @@ static class Program
         }
 
         Window setup = Build(SetupBody, "Claude File Setup");
-        ((Button)setup.FindName("NormalBtn")).Click += delegate { Begin(setup, false); };
-        ((Button)setup.FindName("FullBtn")).Click += delegate { Begin(setup, true); };
+        ((Button)setup.FindName("InstallBtn")).Click += delegate { Begin(setup); };
         ((Button)setup.FindName("CancelBtn")).Click += delegate { setup.Close(); };
         setup.Loaded += delegate { Thread t = new Thread(delegate () { LookUpVersion(setup); }); t.IsBackground = true; t.Start(); };
-        bool preselectFull = FullSystem;
-        if (Auto) setup.Loaded += delegate { Begin(setup, preselectFull); };
+        // Started with /fullsystem (the separate deep-system-access installer): yellow deep-access logo from the start.
+        if (FullSystem) setup.Loaded += delegate { Version = FullVersion; ShowVersion(setup); ShowFullLogo(setup, true); };
+        if (Auto) setup.Loaded += delegate { Begin(setup); };
         bool installed = setup.ShowDialog() == true;
         if (!installed) return 1;
         if (Auto) return 0;
