@@ -1,0 +1,373 @@
+// Claude File - graphical installer (ClaudeFileSetup.exe)
+//
+// A small window: logo, "Claude File", a progress bar, and a status line that
+// says what is happening in real time. When it finishes, an "App installed"
+// window offers to run the app. Installs for the current user only - no
+// administrator rights.
+//
+// Built with the C# compiler that ships with Windows (see build-installer.cmd),
+// so it needs nothing installed and runs on any Windows 10/11 PC.
+//
+// Optional switches (mostly for testing):
+//   /source <url or file>   where to get Claude File.exe from
+//   /dir <folder>           where to install it
+//   /noshortcuts            don't create Start menu / desktop shortcuts
+//   /auto                   start installing immediately and close when done (no finish window)
+//   /shot <path prefix>     save pictures of the windows instead of showing them
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+
+static class Program
+{
+    static string Source = "https://raw.githubusercontent.com/DemianSu/Claude-file/main/dist/ClaudeFile.exe";
+    static string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Claude File");
+    static bool NoShortcuts, Auto;
+    static string Shot;
+
+    static string ExePath { get { return Path.Combine(Dir, "Claude File.exe"); } }
+
+    // ------------------------------------------------------------ look
+    static string Themed(string xaml)
+    {
+        bool light = true;
+        try
+        {
+            object v = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
+            if (v is int) light = (int)v != 0;
+        }
+        catch { }
+        string[,] c = light
+            ? new[,] { { "{bg}", "#FFFFFF" }, { "{foot}", "#F3F3F3" }, { "{fg}", "#1B1B1B" }, { "{sub}", "#5D5D5D" }, { "{line}", "#E0E0E0" }, { "{box}", "#8A8A8A" }, { "{track}", "#E6E6E6" }, { "{plain}", "#FBFBFB" } }
+            : new[,] { { "{bg}", "#2B2B2B" }, { "{foot}", "#202020" }, { "{fg}", "#FFFFFF" }, { "{sub}", "#C8C8C8" }, { "{line}", "#3D3D3D" }, { "{box}", "#9A9A9A" }, { "{track}", "#454545" }, { "{plain}", "#373737" } };
+        for (int i = 0; i < c.GetLength(0); i++) xaml = xaml.Replace(c[i, 0], c[i, 1]);
+        return xaml.Replace("{accent}", "#D97757");
+    }
+
+    const string Head = @"<Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+  Width='460' SizeToContent='Height' WindowStyle='None' AllowsTransparency='True' Background='Transparent'
+  WindowStartupLocation='CenterScreen' ResizeMode='NoResize' ShowInTaskbar='True'
+  FontFamily='Segoe UI Variable Text, Segoe UI' TextOptions.TextFormattingMode='Display' UseLayoutRounding='True' {extra}>
+  <Window.Resources>
+    <Style x:Key='Primary' TargetType='Button'>
+      <Setter Property='Foreground' Value='White'/><Setter Property='FontSize' Value='14'/><Setter Property='Height' Value='32'/><Setter Property='Width' Value='130'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
+        <Border x:Name='Bd' CornerRadius='4' Background='{accent}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+        <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bd' Property='Opacity' Value='0.88'/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key='Plain' TargetType='Button'>
+      <Setter Property='Foreground' Value='{fg}'/><Setter Property='FontSize' Value='14'/><Setter Property='Height' Value='32'/><Setter Property='Width' Value='130'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
+        <Border x:Name='Bd' CornerRadius='4' Background='{plain}' BorderBrush='{line}' BorderThickness='1'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+        <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bd' Property='Opacity' Value='0.8'/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType='CheckBox'>
+      <Setter Property='Foreground' Value='{fg}'/><Setter Property='FontSize' Value='14'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'>
+        <StackPanel Orientation='Horizontal' Background='Transparent'>
+          <Border x:Name='B' Width='20' Height='20' CornerRadius='4' BorderThickness='1' BorderBrush='{box}' Background='Transparent'>
+            <Path x:Name='T' Data='M4.5,10 L8.5,14 L15,6' Stroke='White' StrokeThickness='2' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Visibility='Collapsed'/>
+          </Border>
+          <ContentPresenter Margin='10,0,0,0' VerticalAlignment='Center'/>
+        </StackPanel>
+        <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'>
+          <Setter TargetName='B' Property='Background' Value='{accent}'/><Setter TargetName='B' Property='BorderBrush' Value='{accent}'/><Setter TargetName='T' Property='Visibility' Value='Visible'/>
+        </Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <Border Margin='22' CornerRadius='8' Background='{bg}' BorderBrush='{line}' BorderThickness='1'>
+    <Border.Effect><DropShadowEffect BlurRadius='28' ShadowDepth='6' Direction='270' Opacity='0.35'/></Border.Effect>";
+
+    const string SetupBody = @"
+    <Grid>
+      <StackPanel Margin='34,34,34,28'>
+        <Border Width='96' Height='96' CornerRadius='22' Background='#26221E' HorizontalAlignment='Center'>
+          <Canvas Width='96' Height='96'>
+            <Rectangle Canvas.Left='16.5' Canvas.Top='26.25' Width='37.5' Height='18.75' RadiusX='6' RadiusY='6' Fill='#B05434'/>
+            <Rectangle Canvas.Left='16.5' Canvas.Top='35.25' Width='63' Height='37.5' RadiusX='6.75' RadiusY='6.75' Fill='#D97757'/>
+            <Ellipse Canvas.Left='41.25' Canvas.Top='47.25' Width='13.5' Height='13.5' Fill='#FAF0E6'/>
+          </Canvas>
+        </Border>
+        <TextBlock Text='Claude File' FontSize='26' FontWeight='SemiBold' Foreground='{fg}' HorizontalAlignment='Center' Margin='0,16,0,0'/>
+        <Grid Height='8' Margin='0,24,0,0'>
+          <Border x:Name='Track' CornerRadius='4' Background='{track}'/>
+          <Border x:Name='Fill' CornerRadius='4' Background='{accent}' HorizontalAlignment='Left' Width='0'/>
+        </Grid>
+        <TextBlock x:Name='Status' Text='Ready to install.' FontSize='13' Foreground='{sub}' TextAlignment='Center' TextWrapping='Wrap' Margin='0,12,0,0' MinHeight='36'/>
+        <CheckBox x:Name='DeskBox' IsChecked='True' HorizontalAlignment='Center' Margin='0,8,0,0'>Create a desktop shortcut</CheckBox>
+        <StackPanel x:Name='Buttons' Orientation='Horizontal' HorizontalAlignment='Center' Margin='0,22,0,0'>
+          <Button x:Name='CancelBtn' Content='Cancel' Style='{StaticResource Plain}' IsCancel='True' Margin='0,0,10,0'/>
+          <Button x:Name='InstallBtn' Content='Install' Style='{StaticResource Primary}' IsDefault='True'/>
+        </StackPanel>
+      </StackPanel>
+    </Grid>
+  </Border>
+</Window>";
+
+    const string DoneBody = @"
+    <Grid>
+      <Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
+      <StackPanel Grid.Row='0' Margin='24,24,24,22'>
+        <StackPanel Orientation='Horizontal'>
+          <Grid Width='36' Height='36' Margin='0,0,14,0'>
+            <Ellipse Fill='#16A34A'/>
+            <Path Data='M10,18.5 L15.5,24 L26,12.5' Stroke='White' StrokeThickness='3' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'/>
+          </Grid>
+          <TextBlock Text='App installed' FontSize='20' FontWeight='SemiBold' Foreground='{fg}' VerticalAlignment='Center'/>
+        </StackPanel>
+        <TextBlock Text='Thanks for installing Claude File.' FontSize='14' Foreground='{sub}' Margin='0,16,0,0' TextWrapping='Wrap'/>
+        <CheckBox x:Name='RunBox' IsChecked='True' Margin='0,18,0,0'>Run Claude File</CheckBox>
+      </StackPanel>
+      <Border Grid.Row='1' Background='{foot}' BorderBrush='{line}' BorderThickness='0,1,0,0' CornerRadius='0,0,8,8' Padding='24,16'>
+        <Button x:Name='OkBtn' Content='OK' Style='{StaticResource Primary}' IsDefault='True' HorizontalAlignment='Right'/>
+      </Border>
+    </Grid>
+  </Border>
+</Window>";
+
+    static Window Build(string body, string title)
+    {
+        string xaml = Themed(Head.Replace("{extra}", "Title='" + title + "' Topmost='True'") + body).Replace('\'', '"');
+        Window w = (Window)XamlReader.Parse(xaml);
+        w.MouseLeftButtonDown += delegate { try { w.DragMove(); } catch { } };
+        return w;
+    }
+
+    // ------------------------------------------------------------ the install work (background thread)
+    static void Set(Window w, double fraction, string status)
+    {
+        w.Dispatcher.Invoke(new Action(delegate
+        {
+            Border track = (Border)w.FindName("Track"), fill = (Border)w.FindName("Fill");
+            fill.Width = Math.Max(0, Math.Min(1, fraction)) * track.ActualWidth;
+            ((TextBlock)w.FindName("Status")).Text = status;
+        }));
+    }
+
+    static void Step(Window w, double fraction, string status)
+    {
+        Set(w, fraction, status);
+        Thread.Sleep(280); // long enough to read what is happening
+    }
+
+    static void Download(Window w, string to)
+    {
+        Stream input;
+        long total;
+        if (File.Exists(Source))
+        {
+            FileStream f = File.OpenRead(Source);
+            input = f; total = f.Length;
+        }
+        else
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Source);
+            req.UserAgent = "ClaudeFileSetup/1.0";
+            req.Timeout = 30000;
+            WebResponse resp = req.GetResponse();
+            total = resp.ContentLength;
+            input = resp.GetResponseStream();
+        }
+        using (input)
+        using (FileStream output = File.Create(to))
+        {
+            byte[] buf = new byte[65536];
+            long done = 0;
+            int n, last = 0;
+            while ((n = input.Read(buf, 0, buf.Length)) > 0)
+            {
+                output.Write(buf, 0, n);
+                done += n;
+                int now = Environment.TickCount;
+                if (now - last > 50 || done == total)
+                {
+                    last = now;
+                    if (total > 0)
+                        Set(w, 0.04 + 0.80 * done / total, string.Format("Downloading Claude File...  {0:0.0} of {1:0.0} MB  ({2}%)", done / 1048576.0, total / 1048576.0, 100 * done / total));
+                    else
+                        Set(w, 0.4, string.Format("Downloading Claude File...  {0:0.0} MB", done / 1048576.0));
+                }
+            }
+        }
+    }
+
+    static void Shortcut(string lnk, string target)
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+        dynamic s = shell.CreateShortcut(lnk);
+        s.TargetPath = target;
+        s.WorkingDirectory = Path.GetDirectoryName(target);
+        s.IconLocation = target + ",0";
+        s.Description = "Claude File - fast, customizable file explorer";
+        s.Save();
+    }
+
+    static void Install(Window w, bool desktop)
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "ClaudeFile-" + Guid.NewGuid().ToString("N") + ".download");
+        try
+        {
+            Step(w, 0.02, File.Exists(Source) ? "Reading the install file..." : "Connecting to GitHub...");
+            Download(w, tmp);
+
+            Step(w, 0.86, "Checking the download...");
+            byte[] head = new byte[2];
+            long size;
+            using (FileStream f = File.OpenRead(tmp)) { f.Read(head, 0, 2); size = f.Length; }
+            if (head[0] != 0x4D || head[1] != 0x5A || size < 1048576)
+                throw new Exception("The download doesn't look like the Claude File program.");
+
+            Step(w, 0.89, "Creating folder " + Dir + "...");
+            Directory.CreateDirectory(Dir);
+
+            Step(w, 0.92, "Copying Claude File.exe...");
+            for (int attempt = 0; ; attempt++)
+            {
+                try { File.Copy(tmp, ExePath, true); break; }
+                catch (Exception ex)
+                {
+                    if (!(ex is IOException || ex is UnauthorizedAccessException) || attempt >= 30) throw new Exception("Claude File is open, so it could not be replaced. Close it and try again.");
+                    Set(w, 0.92, "Claude File is open - please close it to continue...");
+                    Thread.Sleep(1000);
+                }
+            }
+
+            if (!NoShortcuts)
+            {
+                Step(w, 0.95, "Adding Claude File to the Start menu...");
+                Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Claude File.lnk"), ExePath);
+                if (desktop)
+                {
+                    Step(w, 0.97, "Creating the desktop shortcut...");
+                    Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Claude File.lnk"), ExePath);
+                }
+            }
+
+            Step(w, 0.99, "Saving install details...");
+            string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClaudeFile");
+            Directory.CreateDirectory(cfg);
+            File.WriteAllText(Path.Combine(cfg, "install.json"),
+                "{\n  \"gui\": true,\n  \"installedTo\": \"" + Dir.Replace("\\", "\\\\") + "\",\n  \"installedAt\": \"" + DateTime.Now.ToString("s") + "\"\n}\n");
+
+            Step(w, 1.0, "Finished.");
+            w.Dispatcher.Invoke(new Action(delegate { w.DialogResult = true; }));
+        }
+        catch (Exception ex)
+        {
+            string msg = ex is WebException ? "Couldn't download Claude File. Check your internet connection and try again." : ex.Message;
+            w.Dispatcher.Invoke(new Action(delegate
+            {
+                TextBlock st = (TextBlock)w.FindName("Status");
+                st.Text = "Install failed: " + msg;
+                st.Foreground = new SolidColorBrush(Color.FromRgb(0xE5, 0x48, 0x4D));
+                ((Border)w.FindName("Fill")).Width = 0;
+                ((Button)w.FindName("InstallBtn")).Content = "Try again";
+                ((Button)w.FindName("CancelBtn")).Content = "Close";
+                ((FrameworkElement)w.FindName("Buttons")).Visibility = Visibility.Visible;
+            }));
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { }
+        }
+    }
+
+    static void Begin(Window w)
+    {
+        TextBlock st = (TextBlock)w.FindName("Status");
+        CheckBox desk = (CheckBox)w.FindName("DeskBox");
+        st.ClearValue(TextBlock.ForegroundProperty);
+        st.Foreground = (Brush)new BrushConverter().ConvertFromString(Themed("{sub}"));
+        bool desktop = desk.IsChecked == true;
+        desk.Visibility = Visibility.Collapsed;
+        ((FrameworkElement)w.FindName("Buttons")).Visibility = Visibility.Collapsed;
+        Thread t = new Thread(delegate () { Install(w, desktop); });
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    // ------------------------------------------------------------ pictures (testing)
+    static void Snap(Window w, string file)
+    {
+        w.UpdateLayout();
+        w.Dispatcher.Invoke(new Action(delegate { }), System.Windows.Threading.DispatcherPriority.Render);
+        RenderTargetBitmap bmp = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(w);
+        PngBitmapEncoder enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using (FileStream f = File.Create(file)) enc.Save(f);
+    }
+
+    static Window OffScreen(Window w)
+    {
+        w.WindowStartupLocation = WindowStartupLocation.Manual;
+        w.Left = -5000; w.Top = -5000; w.ShowActivated = false; w.ShowInTaskbar = false;
+        w.Show();
+        return w;
+    }
+
+    // ------------------------------------------------------------ start
+    [STAThread]
+    static int Main(string[] args)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            string a = args[i].ToLowerInvariant();
+            if (a == "/source" && i + 1 < args.Length) Source = args[++i];
+            else if (a == "/dir" && i + 1 < args.Length) Dir = args[++i];
+            else if (a == "/shot" && i + 1 < args.Length) Shot = args[++i];
+            else if (a == "/noshortcuts") NoShortcuts = true;
+            else if (a == "/auto") Auto = true;
+        }
+        Application app = new Application();
+        app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+        if (Shot != null)
+        {
+            Window s = OffScreen(Build(SetupBody, "Claude File Setup"));
+            Snap(s, Shot + "-1-start.png");
+            ((FrameworkElement)s.FindName("DeskBox")).Visibility = Visibility.Collapsed;
+            ((FrameworkElement)s.FindName("Buttons")).Visibility = Visibility.Collapsed;
+            s.UpdateLayout();
+            ((Border)s.FindName("Fill")).Width = 0.47 * ((Border)s.FindName("Track")).ActualWidth;
+            ((TextBlock)s.FindName("Status")).Text = "Downloading Claude File...  4.8 of 10.3 MB  (47%)";
+            Snap(s, Shot + "-2-progress.png");
+            s.Close();
+            Window d = OffScreen(Build(DoneBody, "Claude File"));
+            Snap(d, Shot + "-3-done.png");
+            d.Close();
+            return 0;
+        }
+
+        Window setup = Build(SetupBody, "Claude File Setup");
+        ((Button)setup.FindName("InstallBtn")).Click += delegate { Begin(setup); };
+        ((Button)setup.FindName("CancelBtn")).Click += delegate { setup.Close(); };
+        if (Auto) setup.Loaded += delegate { Begin(setup); };
+        bool installed = setup.ShowDialog() == true;
+        if (!installed) return 1;
+        if (Auto) return 0;
+
+        Window done = Build(DoneBody, "Claude File");
+        bool run = false;
+        ((Button)done.FindName("OkBtn")).Click += delegate { run = ((CheckBox)done.FindName("RunBox")).IsChecked == true; done.Close(); };
+        done.ShowDialog();
+        if (run)
+        {
+            try { Process.Start(new ProcessStartInfo(ExePath) { WorkingDirectory = Dir }); } catch { }
+        }
+        return 0;
+    }
+}

@@ -7,17 +7,21 @@ A fast, customizable file explorer for Windows 11 that never gets stuck on a fol
 
 ## Install
 
-Open **PowerShell** and paste:
+**Option 1 - download the installer:**
+[ClaudeFileSetup.exe](https://github.com/DemianSu/Claude-file/raw/main/dist/ClaudeFileSetup.exe)
+and double-click it. Windows may show a blue "Windows protected your PC" box because the installer
+is not signed; choose **More info > Run anyway**.
+
+**Option 2 - one line in PowerShell** (starts the same installer, without that blue box):
 
 ```powershell
 irm https://raw.githubusercontent.com/DemianSu/Claude-file/main/install.ps1 | iex
 ```
 
-(Or download `install.cmd` from this page and double-click it.)
-
-The installer asks three questions (GUI mode, install, desktop shortcut), downloads the app with a
-loading bar, and installs it for your user only - no administrator rights needed - into
-`%LOCALAPPDATA%\Programs\Claude File`. The first time the app opens it shows a short tour.
+The installer is a small window with the logo, a progress bar and a line that says what it is doing
+as it happens. You can choose whether to get a desktop shortcut. When it is done, an "App installed"
+window offers to run Claude File. It installs for your user only - no administrator rights needed -
+into `%LOCALAPPDATA%\Programs\Claude File`. The first time the app opens it shows a short tour.
 
 To remove it: delete that folder, the "Claude File" shortcuts, and `%APPDATA%\ClaudeFile` (your settings).
 
@@ -81,5 +85,6 @@ build.cmd
 - `ui\` - the window (plain HTML, CSS, JavaScript)
 - `src-tauri\src\main.rs` - the disk work (Rust, [Tauri 2](https://tauri.app))
 - `src-tauri\src\shellmenu.rs` - the helper that reads other apps' right-click options
-- `install.ps1` - the installer
+- `installer/Setup.cs` - the graphical installer (builds to `dist/ClaudeFileSetup.exe`)
+- `install.ps1` - one-line launcher that downloads and starts the installer
 - `dist\ClaudeFile.exe` - the built program the installer downloads
