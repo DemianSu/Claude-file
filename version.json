@@ -1,0 +1,12 @@
+{
+    "name":  "Claude File (full system)",
+    "version":  "1.3",
+    "channel":  "full-system",
+    "notes":  [
+                  "Full system edition: no red warning band.",
+                  "Updates come from the full system channel, separate from the normal app."
+              ],
+    "download":  "https://raw.githubusercontent.com/DemianSu/Claude-file/full-system/ClaudeFile-FullSystem.exe",
+    "size":  10996736,
+    "sha256":  "50acf8e43da82f3e1b89ca92ba6acf0a02cc5d499affee2c17d05540cc64ac2d"
+}
