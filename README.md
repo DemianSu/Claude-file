@@ -10,7 +10,7 @@ A fast, customizable file explorer for Windows 11 that never gets stuck on a fol
 Open **PowerShell** and paste:
 
 ```powershell
-irm https://raw.githubusercontent.com/DemianSu/claude-file-explorer/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/DemianSu/Claude-file/main/install.ps1 | iex
 ```
 
 (Or download `install.cmd` from this page and double-click it.)

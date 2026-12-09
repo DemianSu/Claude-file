@@ -1,13 +1,13 @@
 # Claude File - installer
 #
 # Easiest way to run it (paste into PowerShell):
-#   irm https://raw.githubusercontent.com/DemianSu/claude-file-explorer/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/DemianSu/Claude-file/main/install.ps1 | iex
 #
 # It asks three questions, downloads the app with a loading bar, and installs it
 # for the current user only (no administrator rights needed):
 #   %LOCALAPPDATA%\Programs\Claude File
 param(
-    [string]$Source = 'https://raw.githubusercontent.com/DemianSu/claude-file-explorer/main/dist/ClaudeFile.exe',
+    [string]$Source = 'https://raw.githubusercontent.com/DemianSu/Claude-file/main/dist/ClaudeFile.exe',
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Claude File'),
     [switch]$Yes,          # answer "y" to every question (no typing needed)
     [switch]$NoShortcuts,  # don't create Start Menu / Desktop shortcuts
